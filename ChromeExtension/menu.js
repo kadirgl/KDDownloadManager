@@ -47,26 +47,6 @@ globalThis.KDMenu = (() => {
     :host(:hover) .dismiss, .dismiss:focus-visible { opacity: 1; transform: none; }
     .dismiss:hover { background: rgba(24, 22, 30, 0.82); }
     .dismiss:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-    /* Gizledikten sonra butonun yerinde birkaç saniye: "Gizlendi · Geri al · Bu sitede kapat". */
-    .toast {
-      display: flex; align-items: center; gap: 2px; height: var(--kd-height, 34px); padding: 0 4px 0 12px;
-      border-radius: 999px; font-size: 12.5px; white-space: nowrap;
-      background: rgba(24, 22, 30, 0.72); color: #fff;
-      -webkit-backdrop-filter: blur(30px) saturate(190%); backdrop-filter: blur(30px) saturate(190%);
-      border: 1px solid rgba(255, 255, 255, 0.10);
-      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25), 0 10px 30px rgba(0, 0, 0, 0.35);
-      --toast-hover: rgba(255, 255, 255, 0.12);
-    }
-    @media (prefers-color-scheme: light) {
-      .toast { background: rgba(255, 255, 255, 0.82); color: #1D1D1F; border-color: rgba(0, 0, 0, 0.06);
-        box-shadow: inset 0 1px 0 #fff, 0 10px 30px rgba(40, 30, 80, 0.22); --toast-hover: rgba(0, 0, 0, 0.06); }
-    }
-    .toast-text { margin-right: 6px; opacity: 0.8; }
-    .toast button {
-      height: 26px; padding: 0 10px; border: 0; border-radius: 999px; background: transparent;
-      color: var(--accent-text); font-size: 12.5px; font-weight: 600; cursor: pointer;
-    }
-    .toast button:hover, .toast button:focus-visible { background: var(--toast-hover); outline: none; }
     /* Menü "popover" olarak sayfanın en üst katmanında açılır: butonun girdiği satır ya da oynatıcı taşanı
        kesse (overflow) ya da kaydırma için dönüştürülse (transform) de tam görünür. Konumu show() veriyor. */
     .menu {
@@ -263,11 +243,7 @@ globalThis.KDMenu = (() => {
     } else {
       face = button;
     }
-    const toastBox = element("div", "toast");
-    toastBox.setAttribute("role", "status");
-    toastBox.hidden = true;
-    shadow.append(style, face, toastBox, panel);
-    let toastTimer = null;
+    shadow.append(style, face, panel);
 
     // Sayfanın kendi tıklama/klavye işleyicileri (oynat/durdur, kısayollar) tetiklenmesin.
     for (const type of ["click", "dblclick", "mousedown", "mouseup", "pointerdown", "pointerup", "keydown", "wheel"]) {
@@ -302,36 +278,6 @@ globalThis.KDMenu = (() => {
         button.setAttribute("aria-expanded", "false");
       },
       accent(value) { applyAccent(host, value); },
-      // Butonun yerinde kısa bir bildirim: yazı ve eylem düğmeleri ({ label, run }). `duration` sonra
-      // `onEnd` çağrılır; bir eylem seçilirse bildirim hemen kapanır (eylem yeni bir bildirim açabilir).
-      toast(text, actions = [], { duration = 5000, onEnd = null } = {}) {
-        menu.close();
-        clearTimeout(toastTimer);
-        const end = () => {
-          clearTimeout(toastTimer);
-          menu.clearToast();
-          onEnd?.();
-        };
-        toastBox.replaceChildren(element("span", "toast-text", text), ...actions.map(({ label, run }) => {
-          const action = element("button", "", label);
-          action.type = "button";
-          action.addEventListener("click", () => {
-            clearTimeout(toastTimer);
-            menu.clearToast();
-            run();
-          });
-          return action;
-        }));
-        face.hidden = true;
-        toastBox.hidden = false;
-        toastTimer = setTimeout(end, duration);
-      },
-      clearToast() {
-        clearTimeout(toastTimer);
-        toastBox.hidden = true;
-        face.hidden = false;
-      },
-      get toasting() { return !toastBox.hidden; },
     };
     shadow.addEventListener("keydown", (event) => {
       if (event.key === "Escape") menu.close();

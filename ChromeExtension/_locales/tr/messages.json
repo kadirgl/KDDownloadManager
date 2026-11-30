@@ -46,24 +46,6 @@
   "hideButtonOnVideo": {
     "message": "Bu videoda İndir butonunu gizle"
   },
-  "hiddenOnVideo": {
-    "message": "Bu videoda gizlendi"
-  },
-  "undo": {
-    "message": "Geri al"
-  },
-  "turnOffOnSite": {
-    "message": "Bu sitede kapat"
-  },
-  "turnedOffOnSite": {
-    "message": "$SITE$ için kapatıldı. Eklenti penceresinden açabilirsiniz.",
-    "placeholders": {
-      "site": {
-        "content": "$1",
-        "example": "example.com"
-      }
-    }
-  },
   "loadingQualities": {
     "message": "Kaliteler alınıyor…"
   },

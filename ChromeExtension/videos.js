@@ -56,41 +56,17 @@
     } catch {
       siteHidden = false; // Eklenti yeniden yüklendiyse bu betik eskidi.
     }
-    // "Bu sitede kapat"ın onay bildirimi kendisi kapanınca butonu gizler.
-    if (siteHidden && !menu?.toasting) hide();
+    if (siteHidden) hide();
   }
 
-  async function hideOnSite() {
-    siteHidden = true;
-    try {
-      const { hiddenSites = [] } = await chrome.storage.local.get("hiddenSites");
-      if (!hiddenSites.includes(site)) await chrome.storage.local.set({ hiddenSites: [...hiddenSites, site] });
-    } catch {
-      // Eklenti yeniden yüklendiyse kalıcı olarak kaydedilemedi; bu sayfada yine de gizli kalır.
-    }
-  }
-
-  // ×: bu videoda gizle; birkaç saniye "Geri al" ve "Bu sitede kapat" seçenekleri.
+  // ×: bu videoda butonu hemen gizle (sayfa yenilenene kadar). Önceden birkaç saniye "Geri al / Bu sitede kapat"
+  // sorusu çıkıyordu; kullanıcılar sorulmadan kapanmasını istedi. Bütün sitede kapatmak eklenti penceresindeki
+  // "bu sitede" anahtarıyla yapılıyor.
   function dismiss() {
     const video = target;
     if (!video) return;
     dismissed.add(video);
-    menu.toast(t("hiddenOnVideo"), [
-      {
-        label: t("undo"),
-        run: () => {
-          dismissed.delete(video);
-          show(video);
-        },
-      },
-      {
-        label: t("turnOffOnSite"),
-        run: () => {
-          hideOnSite();
-          menu.toast(t("turnedOffOnSite", site), [], { duration: 3500, onEnd: hide });
-        },
-      },
-    ], { onEnd: hide });
+    hide();
   }
 
   function createMenu() {
@@ -261,7 +237,7 @@
   function place({ measure = false } = {}) {
     if (!menu || !target) return;
     if (!target.isConnected || !eligible(target)) {
-      if (!menuOpen() && !menu.toasting) hide();
+      if (!menuOpen()) hide();
       return;
     }
     const rect = target.getBoundingClientRect();
@@ -297,7 +273,6 @@
     if (menu.host.parentElement !== parent) parent.appendChild(menu.host);
     if (target !== video) {
       menu.close();
-      menu.clearToast();
       target = video;
     }
     menu.host.hidden = false;
@@ -310,7 +285,6 @@
   function hide() {
     if (menu) {
       menu.close();
-      menu.clearToast();
       menu.host.hidden = true;
     }
     target = null;
@@ -319,7 +293,7 @@
   function scheduleHide(delay = HIDE_DELAY) {
     clearTimeout(hideTimer);
     hideTimer = setTimeout(() => {
-      if (!menuOpen() && !menu?.toasting) hide();
+      if (!menuOpen()) hide();
     }, delay);
   }
 
@@ -337,12 +311,12 @@
         && event.clientY >= rect.top && event.clientY <= rect.bottom;
       if (inside && eligible(video) && !dismissed.has(video)) {
         // Gizleme bildirimi dururken başka videoya geçilmesin; bildirim kendi kapanır.
-        if (!menu?.toasting) show(video);
+        show(video);
         scheduleHide(IDLE_DELAY);
         return;
       }
     }
-    if (target && !menuOpen() && !menu?.toasting) scheduleHide();
+    if (target && !menuOpen()) scheduleHide();
   }
 
   loadSiteSetting();

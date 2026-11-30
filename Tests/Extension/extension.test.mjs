@@ -113,3 +113,28 @@ test("yakalanan akışın kayıt adı sayfa başlığından, dosya adında olama
   assert.equal(app.streamSaveAs({ kind: "file", extension: "mp4" }, "Konferans"), "Konferans.mp4");
   assert.ok(app.streamSaveAs({ kind: "hls" }, "x".repeat(500)).length <= 120);
 });
+
+test("video butonlarının kullandığı menü işlevleri menu.js'te tanımlı", () => {
+  // Kaldırılan bir işleve (ör. eski "Geri al" bildirimi) çağrı kalırsa buton hiç görünmüyordu; Node'da sayfa
+  // olmadığı için bu, kodun kendisinden denetlenir.
+  const menuCode = read("menu.js");
+  const block = menuCode.slice(menuCode.indexOf("const menu = {"), menuCode.indexOf("\n    };", menuCode.indexOf("const menu = {")));
+  const defined = new Set([...block.matchAll(/(?:^|[\s,{])(?:get\s+)?([A-Za-z_]\w*)\s*(?:\(|,|\n)/gm)].map((m) => m[1]));
+  assert.ok(defined.has("show") && defined.has("close") && defined.has("host"), "menu nesnesi okunamadı: " + [...defined]);
+  for (const file of ["videos.js", "youtube.js"]) {
+    // Yorumlar ("menu.js'te …") sayılmaz.
+    const code = read(file).split("\n").map((line) => line.replace(/(^|\s)\/\/.*$/, "")).join("\n");
+    const used = new Set([...code.matchAll(/\bmenu\??\.([A-Za-z_]\w*)/g)].map((m) => m[1]));
+    const missing = [...used].filter((name) => !defined.has(name));
+    assert.deepEqual(missing, [], `${file} menu.js'te olmayan işlev kullanıyor`);
+  }
+});
+
+test("× butonu videoyu soru sormadan gizler (Geri al / Bu sitede kapat bildirimi yok)", () => {
+  const code = read("videos.js");
+  const dismiss = code.slice(code.indexOf("function dismiss()"), code.indexOf("function createMenu()"));
+  assert.match(dismiss, /dismissed\.add\(video\);\s*hide\(\);/);
+  for (const key of ["hiddenOnVideo", "turnOffOnSite", "turnedOffOnSite"]) {
+    for (const [lang, messages] of Object.entries(locales)) assert.ok(!(key in messages), `${lang}: ${key} hâlâ var`);
+  }
+});

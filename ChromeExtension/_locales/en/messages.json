@@ -46,24 +46,6 @@
   "hideButtonOnVideo": {
     "message": "Hide the Download button on this video"
   },
-  "hiddenOnVideo": {
-    "message": "Hidden on this video"
-  },
-  "undo": {
-    "message": "Undo"
-  },
-  "turnOffOnSite": {
-    "message": "Turn off on this site"
-  },
-  "turnedOffOnSite": {
-    "message": "Turned off for $SITE$. You can turn it back on in the extension popup.",
-    "placeholders": {
-      "site": {
-        "content": "$1",
-        "example": "example.com"
-      }
-    }
-  },
   "loadingQualities": {
     "message": "Getting qualities…"
   },
