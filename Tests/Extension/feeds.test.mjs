@@ -3,6 +3,10 @@
 // menu.js ve videos.js betikleri sahte bir chrome nesnesiyle yükleniyor. Fare videonun üzerine götürülüp butona
 // tıklanıyor; butonun arka plana gönderdiği istekler (kalite listesi hangi adresten, hangi videonun akışları, adı
 // ne) kontrol ediliyor. Chrome (Windows'ta Chrome ya da Edge) kurulu değilse atlanır.
+//
+// Başka bir makinedeki Chrome ile (Windows sanal makinesi, SSH tüneliyle): KD_TEST_CDP=<DevTools portu> o Chrome'a
+// bağlanır, KD_TEST_PORT=<port> sayfayı bu portta sunar (tünel iki portu da karşıya taşır).
+const REMOTE = process.env.KD_TEST_CDP;
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
@@ -19,7 +23,7 @@ const CHROME = [
   "/Applications/Chromium.app/Contents/MacOS/Chromium",
   "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
   "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
-].find((path) => existsSync(path));
+].find((path) => REMOTE || existsSync(path));
 
 const NOW = "1863300000000000002";
 const OLD = "1863200000000000001";
@@ -149,18 +153,21 @@ before(async () => {
       response.end();
     }
   });
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  await new Promise((resolve) => server.listen(Number(process.env.KD_TEST_PORT ?? 0), "127.0.0.1", resolve));
   origin = `http://127.0.0.1:${server.address().port}`;
 
-  profile = mkdtempSync(join(tmpdir(), "kd-feeds-"));
-  chrome = spawn(CHROME, [
-    "--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run",
-    "--no-default-browser-check", "--disable-background-networking", "--disable-component-update", "--disable-sync",
-    "--window-size=1200,900", "about:blank",
-  ], { stdio: "ignore" });
-  const portFile = join(profile, "DevToolsActivePort");
-  for (let i = 0; i < 100 && !existsSync(portFile); i++) await sleep(100);
-  const port = readFileSync(portFile, "utf8").split("\n")[0];
+  let port = REMOTE;
+  if (!port) {
+    profile = mkdtempSync(join(tmpdir(), "kd-feeds-"));
+    chrome = spawn(CHROME, [
+      "--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run",
+      "--no-default-browser-check", "--disable-background-networking", "--disable-component-update", "--disable-sync",
+      "--window-size=1200,900", "about:blank",
+    ], { stdio: "ignore" });
+    const portFile = join(profile, "DevToolsActivePort");
+    for (let i = 0; i < 100 && !existsSync(portFile); i++) await sleep(100);
+    port = readFileSync(portFile, "utf8").split("\n")[0];
+  }
   let page;
   for (let i = 0; i < 50 && !page; i++) {
     const targets = await fetch(`http://127.0.0.1:${port}/json/list`).then((r) => r.json()).catch(() => []);
