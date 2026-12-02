@@ -33,6 +33,8 @@ public sealed class DownloadRequest
     public string? SaveAs { get; set; }
     public bool? FromBrowserDownload { get; set; }
     public string? Mime { get; set; }
+    /// <summary>The full path the user picked in Chrome's "Save as" dialog (folder + name); the file goes there.</summary>
+    public string? SavePath { get; set; }
 
     public DownloadRequest() { }
     public DownloadRequest(string url, string? filename = null, VideoQuality? quality = null)
@@ -61,6 +63,7 @@ public sealed class DownloadRequest
             SaveAs = Str("saveAs"),
             FromBrowserDownload = Bool("fromBrowserDownload"),
             Mime = Str("mime"),
+            SavePath = Str("savePath"),
         };
         if (e.TryGetProperty("cookieJar", out var jar) && jar.ValueKind == JsonValueKind.Array)
         {

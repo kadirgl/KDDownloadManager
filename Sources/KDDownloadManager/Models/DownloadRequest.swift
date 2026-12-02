@@ -22,6 +22,8 @@ struct DownloadRequest: Decodable, Sendable {
     var fromBrowserDownload: Bool?
     /// Chrome'un o indirme için öğrendiği dosya türü (örn. "application/pdf").
     var mime: String?
+    /// Kullanıcının Chrome'un "Farklı kaydet" penceresinde seçtiği tam yol (klasör + ad); dosya oraya iner.
+    var savePath: String?
 
     init(url: String, filename: String? = nil, referrer: String? = nil, userAgent: String? = nil,
          cookies: String? = nil, quality: VideoQuality? = nil) {
@@ -34,7 +36,7 @@ struct DownloadRequest: Decodable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case url, filename, referrer, userAgent, cookies, quality, cookieJar, video, saveAs, fromBrowserDownload, mime
+        case url, filename, referrer, userAgent, cookies, quality, cookieJar, video, saveAs, fromBrowserDownload, mime, savePath
     }
 
     init(from decoder: Decoder) throws {
@@ -51,5 +53,6 @@ struct DownloadRequest: Decodable, Sendable {
         saveAs = try? container.decodeIfPresent(String.self, forKey: .saveAs)
         fromBrowserDownload = try? container.decodeIfPresent(Bool.self, forKey: .fromBrowserDownload)
         mime = try? container.decodeIfPresent(String.self, forKey: .mime)
+        savePath = try? container.decodeIfPresent(String.self, forKey: .savePath)
     }
 }

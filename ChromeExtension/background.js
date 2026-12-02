@@ -2,6 +2,7 @@ import {
   QUALITIES, VIDEO_HOSTS, accentColor, classifyStream, describe, fetchFormats, flashBadge, isAppRunning,
   isDownloadable, isVideoPage, sayHello, sendStream, sendToApp, streamSaveAs, t,
 } from "./app.js";
+import { registerTakeover } from "./takeover.js";
 
 const MENU_LINK = "kd-link";
 const MENU_MEDIA = "kd-media";
@@ -231,57 +232,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   return true; // Cevap asenkron.
 });
 
-// Chrome'un başlattığı indirmeleri yakala: uygulama kabul ederse Chrome'unkini iptal et.
-// Uygulama kapalıysa ya da reddederse Chrome normal şekilde indirmeye devam eder.
-const TAKE_OVER_WAIT = 15000;
-
-const succeeds = (promise) => promise.then(() => true, () => false);
-
-chrome.downloads.onCreated.addListener(async (download) => {
-  if (!shouldTake(download)) return;
-  const { intercept } = await chrome.storage.local.get("intercept");
-  if (intercept === false) return;
-
-  // Uygulama adresi yoklarken (birkaç saniye) Chrome hızlı inen dosyayı (Google Drive gibi) bitirmiş
-  // oluyordu; iptal boşa gidip dosya hem Chrome'da hem uygulamada iniyordu. Önce duraklatılır; bu arada
-  // bitmiş ya da iptal edilmişse Chrome'unki kalır, uygulamaya gönderilmez.
-  if (!(await succeeds(chrome.downloads.pause(download.id)))) return;
-
-  const url = download.finalUrl || download.url;
-  const filename = download.filename ? download.filename.split(/[\\/]/).pop() : undefined;
-  const request = await describe(url, { referrer: download.referrer, filename });
-  // Uygulama adresi yoklayıp (aynı çerez ve referrer'la) yeniden indirilemiyorsa reddediyor; o zaman
-  // Chrome'un indirmesi kaldığı yerden sürer. Uygulama yoklamayı TAKE_OVER_WAIT'ten önce bitiriyor; bu
-  // süre ondan uzun olmalı, yoksa geç gelen "kabul" Chrome'unki sürerken uygulamada da indirme başlatır.
-  request.fromBrowserDownload = true;
-  if (download.mime) request.mime = download.mime;
-  const ok = await sendToApp([request], { timeout: TAKE_OVER_WAIT });
-  if (!ok) {
-    await succeeds(chrome.downloads.resume(download.id));
-    return;
-  }
-
-  await succeeds(chrome.downloads.cancel(download.id));
-  await succeeds(chrome.downloads.erase({ id: download.id }));
-  flashBadge(true);
-});
-
-// Dosyayı sayfanın içinde (service worker ya da şifre çözme ile) üreten siteler: adres sunucudan yeniden
-// istenince dosya değil sayfa geliyor. Bunların indirmeleri hiç devralınmaz, Chrome indirir.
-const IN_PAGE_DOWNLOAD_HOSTS = ["web.whatsapp.com", "web.telegram.org", "mega.nz", "mega.io", "app.element.io"];
-
-function downloadsInPage(download) {
-  const host = (url) => { try { return new URL(url).hostname; } catch { return ""; } };
-  return [download.finalUrl, download.url, download.referrer].some((url) =>
-    IN_PAGE_DOWNLOAD_HOSTS.some((h) => host(url) === h || host(url).endsWith("." + h)));
-}
-
-function shouldTake(download) {
-  return download.state === "in_progress"
-    && !download.incognito // Gizli pencerede indirilenler uygulamanın listesine düşmesin.
-    && isDownloadable(download.finalUrl || download.url)
-    && !downloadsInPage(download);
-}
+// Chrome'un başlattığı indirmeleri uygulamaya devretme (takeover.js).
+registerTakeover();
 
 // --- Sayfalarda oynatılan video akışlarını yakalama ---------------------------------------------
 // yt-dlp'nin tanımadığı sitelerde video, sayfanın açtığı HLS/DASH listesi ya da doğrudan dosya olarak

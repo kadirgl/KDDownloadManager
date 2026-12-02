@@ -425,13 +425,27 @@ final class DownloadStore {
         guard !requests.isEmpty else { return }
         var names: [String] = []
         for request in requests {
-            let saveAs = request.saveAs.map(Self.sanitizedFileName).flatMap { $0.isEmpty ? nil : $0 }
+            // Kullanıcı Chrome'un "Farklı kaydet" penceresinde yer seçtiyse dosya tam oraya iner.
+            let chosen = request.savePath.flatMap(Self.browserSaveLocation)
+            let saveAs = chosen?.name ?? request.saveAs.map(Self.sanitizedFileName).flatMap { $0.isEmpty ? nil : $0 }
             let name = saveAs ?? request.filename.flatMap { $0.isEmpty ? nil : $0 }
             let item = DownloadItem(url: request.url.trimmingCharacters(in: .whitespacesAndNewlines), fileName: name,
-                                    forceVideo: request.video == true)
+                                    folder: chosen?.folder ?? SettingsKey.downloadFolderURL, forceVideo: request.video == true)
             // Tarayıcının (ya da sunucunun) verdiği ad aria2'ye de verilir; yoksa aria2 adı adresten çıkarıyor
             // ve "/?file=x.dmg" gibi adreslerde dosyaya "index.html" diyordu.
             item.preferredName = saveAs ?? (item.source == .direct ? name.map(Self.sanitizedFileName).flatMap { $0.isEmpty ? nil : $0 } : nil)
+            if let chosen {
+                // Seçilen yerde aynı adlı dosya varsa kullanıcı pencerede "Değiştir"i onaylamıştır; eskisi Çöp
+                // Sepeti'ne gider (Chrome'un kendisi de üzerine yazıyordu; böylece geri alınabilir).
+                let target = chosen.folder.appendingPathComponent(chosen.name)
+                let stillDownloading = items.contains {
+                    $0.status != .completed && $0.folder.standardizedFileURL == chosen.folder.standardizedFileURL
+                        && $0.fileName.caseInsensitiveCompare(chosen.name) == .orderedSame
+                }
+                if FileManager.default.fileExists(atPath: target.path), !stillDownloading {
+                    Self.moveToTrash(target)
+                }
+            }
             if let preferred = item.preferredName { item.fileName = preferred }
             item.referrer = request.referrer
             item.userAgent = request.userAgent
@@ -443,9 +457,12 @@ final class DownloadStore {
             item.speedLimit = speedLimit
             // Listede aynı klasöre aynı adla inen başka bir dosya varsa "(1)" ekle; aynı anda başlayan iki
             // indirme aynı dosyaya yazıp birbirini bozuyordu.
+            // Kullanıcının seçtiği yerde listedeki tamamlanmış bir eskisi önemli değil (dosyası Çöp Sepeti'nde); yalnızca
+            // aynı dosyaya hâlâ inen bir indirme varsa ad değişir.
             if item.source == .direct, items.contains(where: {
                 $0.source == .direct && $0.folder.standardizedFileURL == item.folder.standardizedFileURL
                     && $0.fileName.caseInsensitiveCompare(item.fileName) == .orderedSame
+                    && (chosen == nil || $0.status != .completed)
             }) {
                 let unique = freshName(for: item.fileName, in: item.folder)
                 item.fileName = unique
@@ -579,7 +596,7 @@ final class DownloadStore {
         if pending.trashesFile {
             engine.cancel(item)
             if let file = item.destination {
-                try? FileManager.default.trashItem(at: file, resultingItemURL: nil)
+                Self.moveToTrash(file)
             }
             return
         }
@@ -681,6 +698,38 @@ final class DownloadStore {
             return String(scalar)
         }.joined()
         return limitedFileName(cleaned.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "."))))
+    }
+
+    /// Dosyayı Çöp Sepeti'ne taşır. Testler gerçek Çöp Sepeti'ni doldurmasın: geliştirme sürümünde KD_SUPPORT_DIR
+    /// verildiyse onun içindeki "Trash" klasörüne taşınır.
+    nonisolated static func moveToTrash(_ file: URL) {
+        #if DEBUG
+        if let support = ProcessInfo.processInfo.environment["KD_SUPPORT_DIR"], !support.isEmpty {
+            let trash = URL(fileURLWithPath: support, isDirectory: true).appendingPathComponent("Trash", isDirectory: true)
+            try? FileManager.default.createDirectory(at: trash, withIntermediateDirectories: true)
+            try? FileManager.default.moveItem(at: file, to: trash.appendingPathComponent(UUID().uuidString + "-" + file.lastPathComponent))
+            return
+        }
+        #endif
+        try? FileManager.default.trashItem(at: file, resultingItemURL: nil)
+    }
+
+    /// Chrome'un "Farklı kaydet" penceresinde seçilen tam yol → klasör ve ad. Yol mutlak, klasör var ve yazılabilir,
+    /// ad dosya adı olarak geçerli olmalı; yoksa nil (dosya uygulamanın kendi klasörüne iner).
+    nonisolated static func browserSaveLocation(_ path: String) -> (folder: URL, name: String)? {
+        guard path.hasPrefix("/") else { return nil }
+        let file = URL(fileURLWithPath: path).standardizedFileURL
+        let name = file.lastPathComponent
+        guard !name.isEmpty, name != "/", name != ".", name != "..",
+              !name.contains(":"), name.utf8.count <= 255 else { return nil }
+        let folder = file.deletingLastPathComponent()
+        var isFolder: ObjCBool = false
+        let manager = FileManager.default
+        guard manager.fileExists(atPath: folder.path, isDirectory: &isFolder), isFolder.boolValue,
+              manager.isWritableFile(atPath: folder.path) else { return nil }
+        // Seçilen şey bir klasör olamaz.
+        if manager.fileExists(atPath: file.path, isDirectory: &isFolder), isFolder.boolValue { return nil }
+        return (folder, name)
     }
 
     /// macOS'ta bir dosya adı en fazla 255 bayt; Türkçe ve emoji karakterleri 2-4 bayt tuttuğu için

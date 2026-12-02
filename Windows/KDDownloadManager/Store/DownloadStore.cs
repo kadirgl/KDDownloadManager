@@ -306,9 +306,21 @@ public sealed class DownloadStore : INotifyPropertyChanged
         var names = new List<string>();
         foreach (var request in requests)
         {
-            var saveAs = request.SaveAs is { } s && SanitizedFileName(s) is { Length: > 0 } clean ? clean : null;
+            // The user picked a place in Chrome's "Save as" dialog: the file goes exactly there.
+            var chosen = request.SavePath is { } path ? BrowserSaveLocation(path) : null;
+            var saveAs = chosen?.Name ?? (request.SaveAs is { } s && SanitizedFileName(s) is { Length: > 0 } clean ? clean : null);
             var name = saveAs ?? (string.IsNullOrEmpty(request.Filename) ? null : request.Filename);
-            var item = new DownloadItem(request.Url.Trim(), name, forceVideo: request.Video == true);
+            var item = new DownloadItem(request.Url.Trim(), name, folder: chosen?.Folder, forceVideo: request.Video == true);
+            if (chosen is { } place)
+            {
+                // A file with that name there means the user confirmed "Replace" in the dialog; the old one goes to the
+                // Recycle Bin (Chrome itself would overwrite it), unless another download is still writing it.
+                var target = Path.Combine(place.Folder, place.Name);
+                var stillDownloading = Items.Any(other => !other.IsCompleted
+                    && string.Equals(Path.GetFullPath(other.Folder), Path.GetFullPath(place.Folder), StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(other.FileName, place.Name, StringComparison.OrdinalIgnoreCase));
+                if (File.Exists(target) && !stillDownloading) RecycleBin.Send(target);
+            }
             item.PreferredName = saveAs ?? (item.Source == DownloadSource.Direct && name != null && SanitizedFileName(name) is { Length: > 0 } n ? n : null);
             if (item.PreferredName != null) item.FileName = item.PreferredName;
             item.Referrer = request.Referrer;
@@ -317,9 +329,12 @@ public sealed class DownloadStore : INotifyPropertyChanged
             item.Quality = request.Quality ?? VideoQuality.Auto;
             if (request.CookieJar is { } jar && CookieVault.Site(item.Url) is { } site) CookieVault.Shared.Store(jar, site);
             item.SpeedLimit = speedLimit;
+            // At the user's chosen place an old finished entry doesn't matter (its file is in the Recycle Bin); only a
+            // download still writing the same file makes the name change.
             if (item.Source == DownloadSource.Direct && Items.Any(other => other.Source == DownloadSource.Direct
                 && string.Equals(Path.GetFullPath(other.Folder), Path.GetFullPath(item.Folder), StringComparison.OrdinalIgnoreCase)
-                && string.Equals(other.FileName, item.FileName, StringComparison.OrdinalIgnoreCase)))
+                && string.Equals(other.FileName, item.FileName, StringComparison.OrdinalIgnoreCase)
+                && (chosen == null || !other.IsCompleted)))
             {
                 var unique = FreshName(item.FileName, item.Folder);
                 item.FileName = unique;
@@ -527,6 +542,28 @@ public sealed class DownloadStore : INotifyPropertyChanged
     static readonly char[] Invalid = ['<', '>', ':', '"', '/', '\\', '|', '?', '*'];
 
     /// <summary>Characters that cannot be in a Windows file name become "-"; length is limited.</summary>
+    /// <summary>
+    /// The full path picked in Chrome's "Save as" dialog → folder and name. The path must be absolute, its folder must exist
+    /// and the name must be a valid file name; otherwise null (the file goes to the app's own folder).
+    /// </summary>
+    public static (string Folder, string Name)? BrowserSaveLocation(string path)
+    {
+        try
+        {
+            if (!Path.IsPathFullyQualified(path)) return null;
+            var full = Path.GetFullPath(path);
+            var name = Path.GetFileName(full);
+            var folder = Path.GetDirectoryName(full);
+            if (string.IsNullOrEmpty(name) || folder == null || name.Any(c => Invalid.Contains(c) || char.IsControl(c))) return null;
+            if (!Directory.Exists(folder) || Directory.Exists(full)) return null;
+            return (folder, name);
+        }
+        catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return null;
+        }
+    }
+
     public static string SanitizedFileName(string name)
     {
         var cleaned = new string(name.Select(c => Invalid.Contains(c) || char.IsControl(c) ? '-' : c).ToArray()).Trim().Trim('.').Trim();

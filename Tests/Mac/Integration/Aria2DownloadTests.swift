@@ -39,6 +39,23 @@ struct Aria2DownloadTests {
         #expect(!FileManager.default.fileExists(atPath: folder.appendingPathComponent("index.html").path))
     }
 
+    @Test("Farklı kaydet: dosya kullanıcının seçtiği klasöre, seçtiği adla ve bozulmadan iner")
+    func savesToChosenPlace() async throws {
+        let chosenFolder = TestEnvironment.scratch()
+        let content = Data.pattern(size: 1_800_000, seed: 5)
+        server.route("/", .file(content, headers: ["Content-Disposition": "attachment; filename=HandBrake-1.11.2.dmg"]))
+        var request = DownloadRequest(url: server.url("/?file=HandBrake-1.11.2.dmg"), filename: "HandBrake-1.11.2.dmg")
+        request.fromBrowserDownload = true
+        request.savePath = chosenFolder.appendingPathComponent("Benim HandBrake'im.dmg").path
+        store.add([request])
+        let item = try #require(store.items.first)
+
+        #expect(await finished(item))
+        #expect(item.status == .completed)
+        #expect(try Data(contentsOf: chosenFolder.appendingPathComponent("Benim HandBrake'im.dmg")) == content)
+        #expect(!FileManager.default.fileExists(atPath: folder.appendingPathComponent("HandBrake-1.11.2.dmg").path))
+    }
+
     @Test("Büyük dosya birkaç bağlantıyla parça parça iner, içerik birebir aynı")
     func multiConnection() async throws {
         let name = "buyuk-\(UUID().uuidString.prefix(6)).bin"
