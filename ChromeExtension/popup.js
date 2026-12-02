@@ -2,7 +2,7 @@ import {
   QUALITIES, accentColor, describe, fetchFormats, isAppRunning, isDownloadable, isVideoPage, resolveVideoTitle,
   sendStream, sendToApp, streamLabel, t,
 } from "./app.js";
-import { streamChoices } from "./hls.js";
+import { choicesForPage, streamChoices } from "./hls.js";
 
 const status = document.getElementById("status");
 const statusText = document.getElementById("status-text");
@@ -187,7 +187,9 @@ async function showAnyPage(tab, formatsRequest) {
 async function showStreams(tab) {
   const key = `streams:${tab.id}`;
   const found = (await chrome.storage.session.get(key))[key] ?? [];
-  const choices = streamChoices(found).slice(0, 4);
+  // Sonsuz akışlarda (X gibi) geçilip sayfadan silinen videoların akışları gösterilmez.
+  const present = await chrome.tabs.sendMessage(tab.id, { type: "kd-videos" }, { frameId: 0 }).catch(() => null);
+  const choices = choicesForPage(streamChoices(found), Array.isArray(present) ? present : null).slice(0, 4);
   if (choices.length === 0) return;
   const title = await resolveVideoTitle({ tabId: tab.id, tabTitle: tab.title, pageUrl: tab.url });
   const download = (choice, options) => async () => {

@@ -191,3 +191,94 @@ test("videonun adı: oynatıcı başlığı > og:title > JSON-LD > sayfa başlı
   assert.equal(hls.videoTitle({ host: "x.com", title: "Video" }, null, "x.com"), null);
   assert.equal(hls.safeName('Maç: "Özet" / 2026'), "Maç Özet 2026");
 });
+
+// --- Hangi video: sayfadaki buton yalnızca üzerine gelinen videoyu sunar ---------------------------------
+// X'in akışı gibi sonsuz kaydırılan sayfalarda adres değişmiyor; sekmede önceden geçilen videoların akışları da
+// birikiyor. Gerçek X adresleri gibi: ana liste video.twimg.com/amplify_video/<kimlik>/pl/…, kapak resmi
+// pbs.twimg.com/amplify_video_thumb/<kimlik>/img/…; aynı ana liste bazen farklı sorgu parametresiyle iki kez gelir.
+const X_MASTER = (id) => hls.parsePlaylist(`#EXTM3U
+#EXT-X-STREAM-INF:BANDWIDTH=2176000,RESOLUTION=720x1280
+/amplify_video/${id}/pl/avc1/720x1280/Hq9.m3u8
+#EXT-X-STREAM-INF:BANDWIDTH=950000,RESOLUTION=480x852
+/amplify_video/${id}/pl/avc1/480x852/Lq2.m3u8
+#EXT-X-STREAM-INF:BANDWIDTH=632000,RESOLUTION=320x568
+/amplify_video/${id}/pl/avc1/320x568/Mq7.m3u8`, `https://video.twimg.com/amplify_video/${id}/pl/x.m3u8`);
+const OLD = "1863200000000000001"; // Önceden kaydırılıp geçilen tweet'in videosu (0:14).
+const NOW = "1863300000000000002"; // Üzerine gelinen tweet'in videosu (0:14).
+const OTHER = "1863400000000000003"; // Akışta oynamış başka bir video (0:41).
+const feed = () => {
+  let list = [];
+  const add = (stream) => { list = hls.addStream(list, stream) ?? list; };
+  for (const [id, duration] of [[OLD, 14], [OTHER, 41], [NOW, 14]]) {
+    add({ kind: "hls", url: `https://video.twimg.com/amplify_video/${id}/pl/Tu7Vh.m3u8?tag=16&v=1`, playlist: X_MASTER(id) });
+    add({ kind: "hls", url: `https://video.twimg.com/amplify_video/${id}/pl/avc1/720x1280/Hq9.m3u8`, playlist: { type: "media", duration } });
+  }
+  // Aynı video ikinci kez, farklı sorguyla.
+  add({ kind: "hls", url: `https://video.twimg.com/amplify_video/${NOW}/pl/Tu7Vh.m3u8?tag=16&v=2`, playlist: X_MASTER(NOW) });
+  return hls.streamChoices(list);
+};
+const xVideo = (id, duration = 14.2) => ({
+  urls: [`https://pbs.twimg.com/amplify_video_thumb/${id}/img/Zx81kQ.jpg`, "blob:https://x.com/3f2a"],
+  duration,
+});
+
+test("X akışı: menüde yalnızca üzerine gelinen video, bir kez (geçilen ve aynı videonun ikinci adresi yok)", () => {
+  const all = feed();
+  assert.ok(all.length >= 3, "sekmede birden fazla video birikmiş");
+  const picked = hls.choicesForVideo(all, xVideo(NOW));
+  assert.equal(picked.length, 1);
+  assert.match(picked[0].stream.url, new RegExp(`/amplify_video/${NOW}/`));
+  assert.deepEqual(picked[0].qualities.map((q) => q.height), [1280, 852, 568]);
+  assert.equal(picked[0].duration, 14);
+  // Eski tweet'e geri dönülünce onunki.
+  assert.match(hls.choicesForVideo(all, xVideo(OLD))[0].stream.url, new RegExp(`/${OLD}/`));
+  assert.equal(hls.choicesForVideo(all, xVideo(OLD)).length, 1);
+});
+
+test("kimliği eşleşmeyen videoda süreye bakılır; süresi tutmayan akışlar gösterilmez", () => {
+  const all = feed();
+  // Kapak resmi akış adresiyle ortak bir şey taşımıyor; süre 0:41.
+  const byDuration = hls.choicesForVideo(all, { urls: ["https://cdn.example/poster.jpg"], duration: 40.6 });
+  assert.equal(byDuration.length, 1);
+  assert.match(byDuration[0].stream.url, new RegExp(`/${OTHER}/`));
+  // Hiçbir akışla süresi tutmayan video: yakalanan videolar onun değil.
+  assert.deepEqual(hls.choicesForVideo(all, { urls: [], duration: 300 }), []);
+  // Süresi bilinmeyen akışlar (DASH, doğrudan dosya) elenemez.
+  const dash = { stream: { kind: "dash", url: "https://cdn.example/a/manifest.mpd" }, duration: null, qualities: [], audio: [] };
+  assert.deepEqual(hls.choicesForVideo([...all, dash], { urls: [], duration: 300 }), [dash]);
+  // Videonun bilgisi yoksa (açılır pencere) hepsi, ama aynı adres bir kez.
+  assert.equal(hls.choicesForVideo(all, null).length, 3);
+});
+
+test("oynatılan videonun doğrudan adresi kendi satırıyla eşleşir", () => {
+  const file = (name, size) => ({ stream: { kind: "file", url: `https://cdn.example/v/${name}.mp4`, extension: "mp4", size }, duration: null, qualities: [], audio: [] });
+  const choices = [file("kedi-2025", 5e6), file("kopek-2025", 7e6)];
+  const picked = hls.choicesForVideo(choices, { urls: ["https://cdn.example/v/kopek-2025.mp4"], duration: 12 });
+  assert.deepEqual(picked.map((c) => c.stream.url), ["https://cdn.example/v/kopek-2025.mp4"]);
+});
+
+test("açılır pencere: sayfada artık olmayan videoların akışları gösterilmez", () => {
+  const all = feed();
+  const present = [xVideo(NOW), { urls: [], duration: Number.NaN }];
+  assert.deepEqual(hls.choicesForPage(all, present).map((c) => c.stream.url.split("/")[4]), [NOW]);
+  // Sayfadaki videolar tanınmıyorsa (gömülü oynatıcı) hepsi.
+  assert.equal(hls.choicesForPage(all, [{ urls: [], duration: Number.NaN }]).length, 3);
+  assert.equal(hls.choicesForPage(all, null).length, 3);
+});
+
+test("adresin videoya özgü parçaları: uzun kimlikler; çözünürlük, kısa ve sıradan parçalar değil", () => {
+  assert.deepEqual(hls.idTokens(`https://video.twimg.com/amplify_video/${NOW}/pl/avc1/720x1280/Hq9.m3u8`), [NOW]);
+  assert.deepEqual(hls.idTokens(`https://pbs.twimg.com/ext_tw_video_thumb/${OLD}/pu/img/Zx81kQ.jpg`), [OLD]);
+  assert.deepEqual(hls.idTokens("https://v.redd.it/k3j9x2b7mq4e1/HLSPlaylist.m3u8?a=1"), ["k3j9x2b7mq4e1"]);
+  assert.deepEqual(hls.idTokens("https://cdn.example/hls/2024/12/master.m3u8"), []);
+  assert.deepEqual(hls.idTokens("blob:https://x.com/3f2a"), []);
+});
+
+test("bildirim sayısı (\"(5) …\") başlıktan atılır; X'in oynatıcı etiketi başlık sayılmaz", () => {
+  assert.equal(hls.cleanTitle("(5) #karyağışı - Search / X", { host: "x.com" }), "#karyağışı");
+  assert.equal(hls.cleanTitle("(12+) Ana Sayfa", { host: "facebook.com" }), "Ana Sayfa");
+  assert.equal(hls.videoTitle({ host: "x.com", title: "(5) #karyağışı - Search / X", videoTitle: "Embedded video" }), "#karyağışı");
+  // Gönderinin kendi metni (tweet, Reddit başlığı) sayfanın başlığından önce gelir, olduğu gibi.
+  const post = { host: "x.com", title: "(5) Home / X", postTitle: "Kadir - İstanbul'da kar: Boğaz | 3 Aralık" };
+  assert.equal(hls.videoTitle(post), "Kadir - İstanbul'da kar: Boğaz | 3 Aralık");
+});

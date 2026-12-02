@@ -189,7 +189,7 @@
     }
     const formats = await formatsRequest;
     if (url !== boundUrl || !current.open) return; // Bu arada video değişti ya da menü kapandı.
-    const title = formats?.title ?? document.title.replace(/ - YouTube$/, "");
+    const title = formats?.title ?? document.title.replace(/^\(\d+\)\s*/, "").replace(/ - YouTube$/, "");
     current.panel.replaceChildren(header(title, formats?.duration), ...qualityRows(current, url, formats), footer());
     current.panel.querySelector(".option")?.focus();
   }

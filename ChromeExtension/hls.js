@@ -221,6 +221,102 @@ export function streamChoices(streams) {
   });
 }
 
+// --- Hangi video --------------------------------------------------------------------------------
+// Sekmede yakalanan akışlar sayfa adresi değişene kadar birikiyor; X'in akışı gibi sonsuz kaydırılan sayfalarda
+// önceden geçilen videolarınkiler de. Sayfadaki buton yalnızca üzerine gelinen videonunkini sunar: videonun
+// kapak resminin ve adresinin kimliği (X: amplify_video_thumb/<kimlik> ↔ amplify_video/<kimlik>) akışın
+// adresinde geçiyorsa o; geçmiyorsa süresi tutan; o da yoksa süresi bilinmeyenler (elenemez).
+
+const RESOLUTION = /^\d{2,5}x\d{2,5}$/;
+
+// Bir adresin videoya özgü parçaları: uzun sayılar (medya kimliği) ve harf-rakam karışık uzun kimlikler.
+export function idTokens(url) {
+  let path;
+  try {
+    const parsed = new URL(url);
+    if (!/^https?:$/.test(parsed.protocol)) return [];
+    path = parsed.pathname;
+  } catch {
+    return [];
+  }
+  const tokens = path.split("/").map((part) => part.replace(/\.[a-z0-9]{2,5}$/i, "")).filter((part) => {
+    if (/^\d{8,}$/.test(part)) return true;
+    return part.length >= 8 && /^[\w-]+$/.test(part) && /\d/.test(part) && /[a-z]/i.test(part) && !RESOLUTION.test(part);
+  });
+  return [...new Set(tokens)];
+}
+
+const withoutQuery = (url) => {
+  try {
+    const parsed = new URL(url);
+    return parsed.origin + parsed.pathname;
+  } catch {
+    return url;
+  }
+};
+
+// Aynı adres (sorgu parametreleri farklı da olsa) bir kez; eksik süre ve boyut öbüründen tamamlanır.
+function uniqueChoices(choices) {
+  const byPath = new Map();
+  for (const choice of choices) {
+    const key = withoutQuery(choice.stream.url);
+    const known = byPath.get(key);
+    if (!known) {
+      byPath.set(key, choice);
+    } else if (!known.duration && choice.duration) {
+      byPath.set(key, { ...known, duration: choice.duration, qualities: known.qualities.length ? known.qualities : choice.qualities });
+    }
+  }
+  return [...byPath.values()];
+}
+
+// Aynı videonun farklı adreslerden gelen kopyaları (tür, süre ve kaliteler aynı) bir kez; ilk (en yeni) kalır.
+function oncePerVideo(choices) {
+  const seen = new Set();
+  return choices.filter((choice) => {
+    const key = [choice.stream.kind, choice.duration ?? "", choice.qualities.map((q) => q.height).join(",")].join("|");
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+const closeDuration = (a, b) => Math.abs(a - b) <= Math.max(2, b * 0.02);
+
+// Videoya ait olduğu bilinen akışlar: kimliği ya da adresi tutanlar; yoksa süresi tutanlar.
+function matchVideo(choices, video) {
+  const urls = new Set((video.urls ?? []).filter(Boolean));
+  const tokens = new Set([...urls].flatMap(idTokens));
+  const byId = choices.filter((c) => urls.has(c.stream.url) || idTokens(c.stream.url).some((t) => tokens.has(t)));
+  if (byId.length) return { by: "id", list: oncePerVideo(byId) };
+  const duration = Number(video.duration);
+  if (!Number.isFinite(duration) || duration <= 0) return { by: null, list: [] };
+  return { by: "duration", list: choices.filter((c) => c.duration && closeDuration(c.duration, duration)) };
+}
+
+// Sayfadaki butonun menüsü: `video` { urls (kapak resmi, adresi), duration } üzerine gelinen video; yoksa
+// (bilgisi alınamadıysa) yakalananların hepsi, aynı adres bir kez. Süresi tutan birden fazla akıştan yalnızca
+// en yenisi (o sırada oynayan) kalır.
+export function choicesForVideo(choices, video) {
+  const unique = uniqueChoices(choices);
+  if (!video) return unique;
+  const { by, list } = matchVideo(unique, video);
+  if (by === "id") return list;
+  if (by === "duration") return list.length ? list.slice(0, 1) : unique.filter((c) => !c.duration);
+  return unique;
+}
+
+// Açılır pencere: sayfada şu an olan videolara (`videos`) ait akışlar; hiçbiri tanınmıyorsa (gömülü oynatıcı)
+// hepsi, aynı adres bir kez.
+export function choicesForPage(choices, videos) {
+  const unique = uniqueChoices(choices);
+  const keep = new Set();
+  for (const video of videos ?? []) {
+    if (video) for (const choice of matchVideo(unique, video).list) keep.add(choice);
+  }
+  return keep.size ? unique.filter((c) => keep.has(c)) : unique;
+}
+
 // --- Videonun adı -------------------------------------------------------------------------------
 
 const SEPARATORS = /\s+[|\-–—·•:»]\s+|\s+::\s+/;
@@ -245,9 +341,13 @@ function looksLikeSite(part, host, siteName) {
   return Boolean(main) && (value === main || value === full || value.includes(main) && value.length <= main.length + 6);
 }
 
+// Sitelerin başlığın başına koyduğu okunmamış bildirim sayısı: "(5) Ana Sayfa / X", "(12+) Facebook".
+const withoutCount = (title) => normalized(title).replace(/^\(\d+\+?\)\s*/, "");
+
 // "Film Adı izle | SiteAdı" → "Film Adı"; "SiteAdı - Film Adı" → "Film Adı". Sitenin adına benzeyen parçalar
 // baştan ve sondan atılır.
 export function cleanTitle(title, { host, siteName } = {}) {
+  title = withoutCount(title);
   let parts = normalized(title).split(SEPARATORS).map(normalized).filter(Boolean);
   while (parts.length > 1 && looksLikeSite(parts[parts.length - 1], host, siteName)) parts.pop();
   while (parts.length > 1 && looksLikeSite(parts[0], host, siteName)) parts.shift();
@@ -257,7 +357,7 @@ export function cleanTitle(title, { host, siteName } = {}) {
 }
 
 // Oynatıcıların ve sayfaların "başlık yok" anlamına gelen başlıkları.
-const MEANINGLESS = /^(?:video|player|untitled|loading\.*|watch|home|index|master|playlist|embed|iframe|null|undefined|jw ?player|video\.?js|plyr|clappr|hls)$/i;
+const MEANINGLESS = /^(?:(?:embedded )?video|player|untitled|loading\.*|watch|home|index|master|playlist|embed|iframe|null|undefined|jw ?player|video\.?js|plyr|clappr|hls)$/i;
 
 function useful(title, context) {
   const text = normalized(title);
@@ -266,11 +366,14 @@ function useful(title, context) {
   return MEANINGLESS.test(cleaned) || looksLikeSite(cleaned, context.host, context.siteName) ? null : cleaned;
 }
 
-// Sayfanın ve oynatıcının bilgilerinden videonun adı. Sıra: oynatıcının bildirdiği başlık (Media Session),
+// Sayfanın ve oynatıcının bilgilerinden videonun adı. Sıra: gönderinin metni (postTitle), oynatıcının bildirdiği başlık (Media Session),
 // og:title / twitter:title, JSON-LD'deki video adı, <video>'nun title'ı, sayfanın başlığı (site adı atılmış).
 // Oynatıcı gömülü (iframe) ise üst sayfanınkiler de verilir (`top`); gömülü sayfanın kendi başlığı çoğu zaman
 // "Player" gibi anlamsız olduğu için önce oynatıcının bildirdiği, sonra üst sayfanın bilgileri denenir.
 export function videoTitle(frame = {}, top = null, tabTitle = "") {
+  // Gönderinin kendi metni (tweet, Reddit gönderisinin başlığı): sayfanın değil o videonun adı.
+  const post = normalized(frame.postTitle);
+  if (post.length >= 2) return post;
   const sources = [frame, top].filter(Boolean);
   const context = (meta) => ({ host: meta.host, siteName: meta.siteName });
   const candidates = [

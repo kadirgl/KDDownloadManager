@@ -83,10 +83,152 @@ globalThis.KDPageMeta = () => {
   };
 };
 
+// Bir videonun kimliği ve ait olduğu gönderi (eklenti hls.js'teki choicesForVideo ile eşleştirir): kapak
+// resminin ve oynatıcının adresleri, süresi; akış sayfalarında (X, Reddit, Instagram…) gönderinin adresi (yt-dlp
+// sayfanın değil o gönderinin videosunu bulsun) ve metni (dosyanın adı). Oynatıcı gölge DOM'daysa (Reddit)
+// kapsayan bileşenlerin öznitelikleri de okunur.
+(() => {
+  const ATTRIBUTES = ["poster", "src", "preview", "thumbnail", "data-src", "data-poster"];
+  const TITLE_LIMIT = 100;
+
+  // Videoyu ve onu gölge DOM'unda taşıyan bileşenler.
+  function hosts(video) {
+    const list = [video];
+    let root = video.getRootNode?.();
+    while (root?.host && list.length < 6) {
+      list.push(root.host);
+      root = root.host.getRootNode?.();
+    }
+    return list;
+  }
+
+  // Gölge DOM'un dışına da çıkan closest.
+  function closestAcross(node, selector) {
+    for (const element of hosts(node)) {
+      const found = element.closest(selector);
+      if (found) return found;
+    }
+    return null;
+  }
+
+  function absolute(value) {
+    try {
+      const url = new URL(value, location.href);
+      return /^https?:$/.test(url.protocol) ? url.href : "";
+    } catch {
+      return "";
+    }
+  }
+
+  const bare = (hostname) => hostname.replace(/^(?:www|m|mobile|old|new)\./, "");
+  const sameSite = (url) => {
+    try {
+      const a = bare(new URL(url).hostname);
+      const b = bare(location.hostname);
+      return a === b || a.endsWith(`.${b}`) || b.endsWith(`.${a}`);
+    } catch {
+      return false;
+    }
+  };
+
+  // Görünen metin; emojiler (X onları resim olarak koyuyor) alt metinleriyle.
+  function readable(element) {
+    let text = "";
+    const walk = (node) => {
+      for (const child of node.childNodes) {
+        if (child.nodeType === Node.TEXT_NODE) text += child.data;
+        else if (child.nodeName === "IMG") text += child.getAttribute("alt") ?? "";
+        else if (child.nodeName === "BR") text += " ";
+        else if (child.nodeType === Node.ELEMENT_NODE) walk(child);
+      }
+    };
+    if (element) walk(element);
+    return text.replace(/\s+/g, " ").trim();
+  }
+
+  function short(text, limit = TITLE_LIMIT) {
+    if (text.length <= limit) return text;
+    const cut = text.slice(0, limit);
+    const space = cut.lastIndexOf(" ");
+    return (space > limit / 2 ? cut.slice(0, space) : cut).trim();
+  }
+
+  // Gönderinin kendi bağlantısı: içinde zamanı (<time>) olan, aynı siteye giden link (X, Instagram, Mastodon…).
+  function timeLink(box) {
+    return [...box.querySelectorAll("a[href]")].find((a) => a.querySelector("time") && sameSite(a.href)) ?? null;
+  }
+
+  // X: tweet'in adresi (fotoğraf/video ekleri olmadan) ve "Yazar - tweet metni".
+  function xPost(article) {
+    const link = timeLink(article);
+    const path = link ? new URL(link.href).pathname.match(/^\/[^/]+\/status\/\d+/)?.[0] : null;
+    const author = (article.querySelector('[data-testid="User-Name"]')?.innerText ?? "").split("\n")[0].trim();
+    const text = short(readable(article.querySelector('[data-testid="tweetText"]')));
+    return {
+      url: path ? `${location.origin}${path}` : null,
+      title: author && text ? `${author} - ${text}` : text || author,
+    };
+  }
+
+  // Reddit: gönderinin adresi ve başlığı (oynatıcı gölge DOM'da, gönderi onu kapsayan <shreddit-post>).
+  function redditPost(post) {
+    const permalink = post.getAttribute("permalink");
+    return {
+      url: permalink ? absolute(permalink) || null : null,
+      title: short((post.getAttribute("post-title") ?? "").replace(/\s+/g, " ").trim()),
+    };
+  }
+
+  // Diğer akışlar (Instagram, Facebook, Mastodon…): gönderinin zaman bağlantısı; metni güvenilir bulunamıyor.
+  function feedPost(box) {
+    const link = timeLink(box);
+    return link ? { url: absolute(link.href) || null, title: "" } : null;
+  }
+
+  // Siteler sayfanın yapısından tanınır (x.com, twitter.com, gömülü sürümleri aynı düzende).
+  function post(video) {
+    const reddit = closestAcross(video, "shreddit-post");
+    if (reddit) return redditPost(reddit);
+    const box = closestAcross(video, "article, [role=article]");
+    if (!box) return null;
+    if (box.querySelector('[data-testid="tweetText"], [data-testid="User-Name"]')) return xPost(box);
+    return feedPost(box);
+  }
+
+  globalThis.KDVideoInfo = (video) => {
+    if (!video) return null;
+    const urls = new Set();
+    const add = (value) => {
+      const url = value ? absolute(value) : "";
+      if (url) urls.add(url);
+    };
+    add(video.currentSrc);
+    for (const source of video.querySelectorAll("source[src]")) add(source.getAttribute("src"));
+    for (const element of hosts(video)) for (const name of ATTRIBUTES) add(element.getAttribute(name));
+    let found = null;
+    try {
+      found = post(video);
+    } catch {
+      found = null; // Sitenin düzeni beklenmedik; gönderisiz devam.
+    }
+    return {
+      urls: [...urls],
+      duration: Number.isFinite(video.duration) ? video.duration : null,
+      postUrl: found?.url ?? null,
+      postTitle: found?.title ?? "",
+    };
+  };
+})();
+
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (sender.id !== chrome.runtime.id) return false;
   if (message?.type === "kd-page-meta") {
     sendResponse(globalThis.KDPageMeta());
+    return false;
+  }
+  if (message?.type === "kd-videos") {
+    // Açılır pencere: sayfada şu an olan videolar (sonsuz akışta geçilip silinenlerin akışları gösterilmesin).
+    sendResponse([...document.getElementsByTagName("video")].slice(0, 50).map((video) => globalThis.KDVideoInfo(video)));
     return false;
   }
   if (message?.type === "kd-playlist" && /^https?:/i.test(message.url ?? "")) {

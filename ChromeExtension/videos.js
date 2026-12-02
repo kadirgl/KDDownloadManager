@@ -36,7 +36,9 @@
   let target = null; // Butonun bağlı olduğu <video>.
   let hideTimer = null;
   let lastMove = 0;
-  let formatsCache = { url: null, promise: null, failed: false };
+  // yt-dlp'nin cevapları adres başına (akış sayfalarında her gönderinin kendi adresi var); son birkaçı.
+  const formatsCache = new Map();
+  const FORMATS_CACHE_SIZE = 8;
 
   // Kullanıcının "bu site" dediği yer: gömülü oynatıcılarda (iframe) da üstteki sayfanın adresi.
   function siteName() {
@@ -80,19 +82,28 @@
 
   const menuOpen = () => menu?.open ?? false;
 
-  // Sayfa başına tek istek. Başarısız olduysa fare hareketleriyle değil, yalnızca menü açılınca
+  // Adres başına tek istek. Başarısız olduysa fare hareketleriyle değil, yalnızca menü açılınca
   // (`retry`) yeniden sorulur.
   function loadFormats(url, { retry = false } = {}) {
-    if (formatsCache.url !== url || (retry && formatsCache.failed)) {
-      const entry = { url, failed: false };
+    let entry = formatsCache.get(url);
+    if (!entry || (retry && entry.failed)) {
+      entry = { failed: false };
       entry.promise = send({ type: "video-formats", url }).then((data) => {
         if (!data) entry.failed = true;
         return data;
       });
-      formatsCache = entry;
     }
-    return formatsCache.promise;
+    formatsCache.delete(url);
+    formatsCache.set(url, entry);
+    if (formatsCache.size > FORMATS_CACHE_SIZE) formatsCache.delete(formatsCache.keys().next().value);
+    return entry.promise;
   }
+
+  // Videonun kimliği ve gönderisi (content.js). Akış sayfalarında (X, Reddit, Instagram…) kalite listesi
+  // sayfanın değil videonun ait olduğu gönderinin adresinden istenir.
+  const videoInfo = (video) => globalThis.KDVideoInfo?.(video) ?? null;
+  const formatsUrl = (info) => info?.postUrl || location.href;
+  const withoutCount = (title) => title.replace(/^\(\d+\+?\)\s*/, "");
 
   // Oynatılan videonun doğrudan adresi (blob: değilse): yakalanan akışlarda yoksa o da listelenir.
   function directStream(video) {
@@ -156,18 +167,23 @@
       return;
     }
     const video = target;
-    const pageUrl = location.href;
+    const info = videoInfo(video);
+    const pageUrl = formatsUrl(info);
     // Hepsi aynı anda başlar: kalite listesi (çoğu zaman buton belirdiğinde başlamış olur), uygulamanın
     // durumu ve yakalanan akışlar. Menü beklemeden iskeletiyle açılır.
     const formatsRequest = loadFormats(pageUrl, { retry: true });
     const searching = loading(t("loadingQualities"));
     menu.show();
-    menu.panel.replaceChildren(header(document.title), searching);
+    menu.panel.replaceChildren(header(info?.postTitle || withoutCount(document.title)), searching);
 
-    const meta = globalThis.KDPageMeta?.() ?? null;
+    // Gönderinin metni varsa videonun adı o (sayfanın başlığı değil).
+    const pageMeta = globalThis.KDPageMeta?.() ?? null;
+    const meta = pageMeta && info?.postTitle ? { ...pageMeta, postTitle: info.postTitle } : pageMeta;
+    // Yakalanan akışlardan yalnızca bu videonunkiler (sekmede önceden geçilen videolarınkiler de birikiyor).
+    const identity = info ? { urls: info.urls, duration: info.duration } : null;
     const [status, captured, title] = await Promise.all([
       send({ type: "video-status" }),
-      send({ type: "streams", direct: directStream(video) }),
+      send({ type: "streams", direct: directStream(video), video: identity }),
       send({ type: "page-title", meta }),
     ]);
     if (!menuOpen()) return;
@@ -179,7 +195,7 @@
 
     // Yakalanan videolar hemen gösterilir; yt-dlp'nin kaliteleri gelince üste eklenir.
     const choices = captured ?? [];
-    const pageTitle = title || document.title;
+    const pageTitle = title || withoutCount(document.title);
     const duration = choices.length === 1 ? choices[0].duration : null;
     const streamSection = [];
     if (choices.length > 0) {
@@ -198,10 +214,12 @@
       return;
     }
     if (formats?.options?.length) {
+      // yt-dlp gönderinin kendisini bulduysa yakalanan akış aynı video: ikinci kez sunulmaz.
+      const extra = info?.postUrl ? [] : streamSection;
       menu.panel.replaceChildren(
         header(formats.title ?? pageTitle, formats.duration),
         ...qualityRows(menu, pageUrl, formats),
-        ...streamSection,
+        ...extra,
         footer(),
       );
     } else {
@@ -318,7 +336,7 @@
     place({ measure: true });
     // Kalite listesi yt-dlp ile birkaç saniye sürüyor: buton belirir belirmez sorulur ki tıklanınca hazır
     // olsun (sayfa başına bir kez; uygulama da 10 dakika hatırlıyor).
-    loadFormats(location.href);
+    loadFormats(formatsUrl(videoInfo(video)));
   }
 
   function hide() {
@@ -338,22 +356,41 @@
 
   // Videoların üstünde çoğu zaman oynatıcının kendi katmanları olduğu için fare olayının hedefine
   // değil konumuna bakılıyor.
+  const covers = (video, x, y) => {
+    const rect = video.getBoundingClientRect();
+    return x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
+  };
+
+  // Bileşenlerin gölge DOM'undaki videolar (Reddit'in oynatıcısı gibi): imlecin altındaki öğelerin açık gölge
+  // köklerinde, iç içe olanlar da.
+  function shadowVideoAt(path, x, y) {
+    const queue = [...path];
+    const seen = new Set();
+    for (let i = 0; i < queue.length && i < 300; i++) {
+      const root = queue[i] instanceof Element ? queue[i].shadowRoot : null;
+      if (!root || seen.has(root)) continue;
+      seen.add(root);
+      for (const video of root.querySelectorAll("video")) if (covers(video, x, y)) return video;
+      queue.push(...root.elementsFromPoint(x, y));
+    }
+    return null;
+  }
+
   function onPointerMove(event) {
-    if (videos.length === 0 || siteHidden) return;
+    if (siteHidden) return;
     const now = performance.now();
     if (now - lastMove < 100) return;
     lastMove = now;
-    if (menu && event.composedPath().includes(menu.host)) return;
-    for (const video of videos) {
-      const rect = video.getBoundingClientRect();
-      const inside = event.clientX >= rect.left && event.clientX <= rect.right
-        && event.clientY >= rect.top && event.clientY <= rect.bottom;
-      if (inside && eligible(video) && !dismissed.has(video)) {
-        // Gizleme bildirimi dururken başka videoya geçilmesin; bildirim kendi kapanır.
-        show(video);
-        scheduleHide(IDLE_DELAY);
-        return;
-      }
+    const path = event.composedPath();
+    if (menu && path.includes(menu.host)) return;
+    const { clientX: x, clientY: y } = event;
+    const usable = (v) => v && covers(v, x, y) && eligible(v) && !dismissed.has(v);
+    const light = [...videos].find(usable);
+    const video = light ?? shadowVideoAt(path, x, y);
+    if (usable(video)) {
+      show(video);
+      scheduleHide(IDLE_DELAY);
+      return;
     }
     if (target && !menuOpen()) scheduleHide();
   }

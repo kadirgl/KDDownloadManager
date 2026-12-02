@@ -2,7 +2,7 @@ import {
   QUALITIES, VIDEO_HOSTS, accentColor, classifyStream, describe, fetchFormats, flashBadge, isAppRunning,
   isDownloadable, isVideoPage, resolveVideoTitle, sayHello, sendStream, sendToApp, streamSaveAs, t,
 } from "./app.js";
-import { addStream, mightBePlaylist, parsePlaylist, readPlaylist, streamChoices } from "./hls.js";
+import { addStream, choicesForVideo, mightBePlaylist, parsePlaylist, readPlaylist, streamChoices } from "./hls.js";
 import { registerTakeover } from "./takeover.js";
 
 const MENU_LINK = "kd-link";
@@ -203,14 +203,15 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     },
     // Bu sekmede yakalanan videolar, menüde gösterilecek biçimde: ana listeler kaliteleri ve ses parçalarıyla,
     // alt listeler (tek kalite, yalnızca ses, altyazı) olmadan (açılır pencere sekme kimliğini kendisi gönderiyor).
-    // Sayfadaki buton oynatılan videonun doğrudan adresini de gönderebilir (`direct`).
+    // Sayfadaki buton oynatılan videonun doğrudan adresini (`direct`) ve kimliğini (`video`: kapak resmi ve
+    // adresleri, süresi) gönderir; sekmede biriken akışlardan yalnızca o videonunkiler döner.
     "streams": async () => {
       const streams = await tabStreams(message.tabId ?? sender.tab?.id);
       const direct = message.direct;
       if (direct?.url && /^https?:/i.test(direct.url) && !streams.some((s) => s.url === direct.url)) {
         streams.push({ kind: direct.kind, url: direct.url, extension: direct.extension });
       }
-      return streamChoices(streams);
+      return choicesForVideo(streamChoices(streams), message.video ?? null);
     },
     // Videonun adı: oynatıcının çerçevesinin bilgileri (`meta`), üst sayfanınkiler ve sekmenin başlığı.
     "page-title": async () => resolveVideoTitle({
