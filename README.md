@@ -34,7 +34,7 @@ Uygulama günde bir kez GitHub'daki son sürüme bakar. Yeni sürüm varsa bildi
 İndirilen paket kurulmadan önce Ed25519 imzasıyla doğrulanır; imzası tutmayan paket kurulmaz. Süren
 indirmeler uygulama yeniden açılınca kaldıkları yerden devam eder. Chrome Web Mağazası'ndan kurulan tarayıcı
 eklentisini tarayıcı günceller; geliştirici modunda yüklenen kopya uygulamayla birlikte yenilenir.
-Video indirici (yt-dlp) ayrıca kendi resmi sürümlerinden güncel tutulur.
+Video indirici (yt-dlp) uygulamanın içinde gelir ve uygulamayla birlikte güncellenir.
 
 ## Kaynaktan derleme
 

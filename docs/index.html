@@ -50,6 +50,9 @@ a{text-decoration:none;color:inherit}
 .cta{height:56px;padding:0 24px;border-radius:28px;display:inline-flex;align-items:center;justify-content:center;gap:10px;font-size:16px;font-weight:700;transition:transform .2s ease}
 .cta:hover{transform:translateY(-1px)}
 .cta small{font-size:12px;font-weight:600;opacity:0.65}
+.others .ol[hidden]{display:none}
+.others .ol:not([hidden]) ~ .ol:not([hidden])::before{content:" · "}
+.req.warn{color:#B42318;font-weight:600}
 .others a{color:var(--ink);font-weight:600;text-decoration:underline;text-underline-offset:3px;text-decoration-color:rgba(0,0,0,0.25)}
 /* Sahnenin altında, hangi özelliğin oynadığını gösteren çipler (sahnelerle aynı döngüde). */
 .pills{position:absolute;left:32px;right:32px;bottom:20px;display:flex;flex-wrap:nowrap;gap:6px;z-index:30;font-family:Poppins,var(--sys)}
@@ -354,7 +357,9 @@ html[lang=tr] .kpct .tk>span{align-items:flex-start}
     <a class="cta" id="download" href="https://github.com/kadirgl/KDDownloadManager/releases/latest" style="color:#fff;background:#1d1d1f;box-shadow:0 14px 30px rgba(0,0,0,0.2),inset 0 1px 0 rgba(255,255,255,0.2)"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v10"/><path d="M7.5 10L12 14.5 16.5 10"/><path d="M5 19h14"/></svg><span id="dl-label" data-t="dl">macOS için indir</span><small id="version"></small></a>
     <a class="cta glass" href="https://github.com/kadirgl/KDDownloadManager/releases" style="font-weight:600"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h12M8 12h12M8 18h12"/><circle cx="4" cy="6" r="1" fill="currentColor"/><circle cx="4" cy="12" r="1" fill="currentColor"/><circle cx="4" cy="18" r="1" fill="currentColor"/></svg><span data-t="all">Tüm sürümler</span></a>
   </div>
-  <p class="mut others" style="margin:-8px 0 0;font-size:13px"><span data-t="others">Diğer sistemler:</span> <a id="dl-mac" href="https://github.com/kadirgl/KDDownloadManager/releases/latest">macOS</a> · <a id="dl-win-x64" href="https://github.com/kadirgl/KDDownloadManager/releases/latest">Windows (x64)</a> · <a id="dl-win-arm64" href="https://github.com/kadirgl/KDDownloadManager/releases/latest">Windows (ARM64)</a></p>
+  <!-- Ziyaretçinin sistemine göre gereksinimler ve ilk açılışta görülecek uyarı (aşağıdaki betik seçer). -->
+  <p class="mut req" id="req" style="margin:-8px 0 0;font-size:13px;line-height:1.5" data-t="reqMac">macOS 14 veya üstü, Apple Silicon (M1 ve sonrası).</p>
+  <p class="mut others" style="margin:-16px 0 0;font-size:13px"><span data-t="others">Diğer sistemler:</span> <span class="ol" id="ol-mac"><a id="dl-mac" href="https://github.com/kadirgl/KDDownloadManager/releases/latest">macOS</a></span><span class="ol" id="ol-x64"><a id="dl-win-x64" href="https://github.com/kadirgl/KDDownloadManager/releases/latest">Windows (x64)</a></span><span class="ol" id="ol-arm64"><a id="dl-win-arm64" href="https://github.com/kadirgl/KDDownloadManager/releases/latest">Windows (ARM64)</a></span></p>
 </div>
 
 <!-- SAĞ: uygulamanın gerçek ekranlarıyla animasyon -->
@@ -618,7 +623,11 @@ const T = {
     title: 'KD Download Manager – Mac ve Windows için indirme yöneticisi',
     h1: 'İndirmenin en şık yolu.',
     sub: 'Mac ve Windows için indirme yöneticisi. Video, torrent ve büyük dosyalar; tek tıkla, tam hızda.',
-    dl: 'macOS için indir', dlWin: 'Windows için indir', all: 'Tüm sürümler', others: 'Diğer sistemler:',
+    dl: 'macOS için indir', dlWin: 'Windows için indir', dlPhone: 'Mac ve Windows için', all: 'Tüm sürümler', others: 'Diğer sistemler:',
+    reqMac: 'macOS 14 veya üstü, Apple Silicon (M1 ve sonrası).',
+    reqIntel: 'Bu Mac\'te çalışmaz: uygulama Apple Silicon (M1 ve sonrası) bir Mac ve macOS 14 istiyor.',
+    reqWin: 'Windows 10 (1809) ve 11, yönetici izni istemez. Windows “bilgisayarınızı korudu” derse Ek bilgi › Yine de çalıştır\'a tıklayın.',
+    reqPhone: 'Telefona ya da tablete kurulmaz; bu sayfayı Mac\'inizde ya da Windows bilgisayarınızda açın.',
     p1: 'Video', p2: '8 bağlantı', p3: 'Torrent', p4: 'Hız sınırı', p5: 'Menü çubuğu',
     stageAlt: 'Özellikleri sırayla gösteren animasyon: video indirme, 8 bağlantı, torrent, hız sınırı, menü çubuğu',
     vTitle: 'Konferans 2026 – Açılış konuşması', vFile: 'Konferans_2026_1080p.mp4',
@@ -640,7 +649,11 @@ const T = {
     title: 'KD Download Manager – a download manager for Mac and Windows',
     h1: 'The most beautiful way to download.',
     sub: 'A download manager for Mac and Windows. Videos, torrents and big files; one click, full speed.',
-    dl: 'Download for macOS', dlWin: 'Download for Windows', all: 'All releases', others: 'Other systems:',
+    dl: 'Download for macOS', dlWin: 'Download for Windows', dlPhone: 'For Mac and Windows', all: 'All releases', others: 'Other systems:',
+    reqMac: 'macOS 14 or later, Apple silicon (M1 or newer).',
+    reqIntel: 'This Mac can’t run it: the app needs a Mac with Apple silicon (M1 or newer) and macOS 14.',
+    reqWin: 'Windows 10 (1809) and 11, no admin rights needed. If Windows says it “protected your PC”, click More info › Run anyway.',
+    reqPhone: 'It doesn’t install on phones or tablets; open this page on your Mac or Windows PC.',
     p1: 'Video', p2: '8 connections', p3: 'Torrent', p4: 'Speed limit', p5: 'Menu bar',
     stageAlt: 'Animation showing the features in turn: video download, 8 connections, torrent, speed limit, menu bar',
     vTitle: 'Conference 2026 – Opening keynote', vFile: 'Conference_2026_1080p.mp4',
@@ -687,8 +700,18 @@ function setLang(lang) {
 
 // Ziyaretçi Windows'taysa ana buton Windows paketini indirir (ARM64 cihazlar Chromium'da tanınır, yoksa x64).
 const onWindows = /Windows/i.test(navigator.userAgentData?.platform || navigator.userAgent);
+// Telefon ya da tablet: uygulama kurulamaz, ana buton bir pakete değil sürümler sayfasına gider. (iPad Safari kendini
+// Mac olarak tanıtıyor; dokunmatik ekranından anlaşılır.)
+const onPhone = navigator.userAgentData?.mobile === true || /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
+  || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
 let windowsArch = 'x64';
-if (onWindows) document.getElementById('dl-label').dataset.t = 'dlWin';
+const label = document.getElementById('dl-label');
+const requirement = document.getElementById('req');
+if (onPhone) { label.dataset.t = 'dlPhone'; requirement.dataset.t = 'reqPhone'; }
+else if (onWindows) { label.dataset.t = 'dlWin'; requirement.dataset.t = 'reqWin'; }
+// "Diğer sistemler" ana butonun indirdiğini tekrar etmesin.
+const hideOther = (arch) => { if (!onPhone) document.getElementById(onWindows ? 'ol-' + arch : 'ol-mac').hidden = true; };
+hideOther(windowsArch);
 
 let saved = null;
 try { saved = localStorage.getItem('lang'); } catch (e) {}
@@ -703,8 +726,19 @@ fitStage();
 // Butonlar son sürümün paketlerine gitsin; GitHub'a ulaşılamazsa sürümler sayfasında kalırlar.
 // Paketler: macOS'ta kurulum diski KDDownloadManager-X.Y.Z.dmg (1.9.5 ve öncesinde yalnızca zip); Windows'ta kurulum KDDownloadManager-Windows-<x64|arm64>-X.Y.Z-Setup.exe,
 // kurulumu olmayan (1.9.3 ve öncesi) sürümlerde KDDownloadManager-Windows-<x64|arm64>-X.Y.Z.zip.
-const architecture = onWindows && navigator.userAgentData?.getHighEntropyValues
-  ? navigator.userAgentData.getHighEntropyValues(['architecture']).then((v) => { if (v.architecture === 'arm') windowsArch = 'arm64'; }).catch(() => {})
+// Chromium mimariyi söyler: Windows'ta ARM64 paketi seçilir; Mac'te Intel ise uygulamanın çalışmayacağı yazılır.
+const architecture = !onPhone && navigator.userAgentData?.getHighEntropyValues
+  ? navigator.userAgentData.getHighEntropyValues(['architecture']).then((v) => {
+      if (onWindows && v.architecture === 'arm') {
+        document.getElementById('ol-x64').hidden = false;
+        windowsArch = 'arm64';
+        hideOther(windowsArch);
+      } else if (!onWindows && v.architecture === 'x86') {
+        requirement.dataset.t = 'reqIntel';
+        requirement.classList.add('warn');
+        setLang(document.documentElement.lang);
+      }
+    }).catch(() => {})
   : Promise.resolve();
 // Son sürümler sırayla taranır: her paket, onu içeren en yeni sürümden alınır. Bir sürüm yalnızca macOS için
 // çıktıysa (ya da yalnızca Windows için) öteki sistemin butonu bir önceki sürümün paketine gider.
@@ -737,6 +771,7 @@ Promise.all([
     if (found.mac) document.getElementById('dl-mac').href = found.mac.url;
     if (found.x64) document.getElementById('dl-win-x64').href = found.x64.url;
     if (found.arm64) document.getElementById('dl-win-arm64').href = found.arm64.url;
+    if (onPhone) return;
     const main = onWindows ? found[windowsArch] : found.mac;
     if (!main) return;
     document.getElementById('download').href = main.url;

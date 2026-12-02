@@ -34,7 +34,7 @@ Once a day the app checks GitHub for the latest release. When there is a new ver
 notification and shows a banner above the list; install it with **Settings › App update › Update and
 restart**. The downloaded package is verified with an Ed25519 signature before installing; a package with a
 bad signature is never installed. Running downloads resume when the app reopens. The browser keeps the
-extension installed from the Chrome Web Store up to date; a copy loaded in developer mode is refreshed with the app. The video downloader (yt-dlp) is kept up to date from its own official releases.
+extension installed from the Chrome Web Store up to date; a copy loaded in developer mode is refreshed with the app. The video downloader (yt-dlp) ships inside the app and is updated with it.
 
 ## Building from source
 

@@ -105,7 +105,9 @@ dotnet test Tests/Windows --filter FullyQualifiedName~BridgeTests
   ```
 
   `scripts/test.sh` onu `~/.dotnet`'te kendisi bulur. Windows arayüzü (WinUI) ve gerçek `aria2c.exe` testleri
-  yalnızca Windows'ta çalışır. Sanal makinede `dotnet test Tests\Windows` komutuyla çalıştırılır.
+  yalnızca Windows'ta çalışır. Sanal makinede `dotnet test Tests\Windows` komutuyla çalıştırılır; HLS testi için
+  paketlenen `yt-dlp.exe` ve `ffmpeg.exe` PATH'te olmalı (`scripts/release-windows.sh` `Windows\dist\tools-arm64` ile
+  onun `yt-dlp` ve `ffmpeg` alt klasörlerini ekler), yoksa test başarısız olur.
 - Eklenti testleri için Node.js 18 ya da sonrası.
 
 ## Yeni test eklerken

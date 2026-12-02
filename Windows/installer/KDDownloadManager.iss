@@ -74,6 +74,11 @@ RestartApplications=no
 Name: "en"; MessagesFile: "compiler:Default.isl"
 Name: "tr"; MessagesFile: "compiler:Languages\Turkish.isl"
 
+[Messages]
+; Inno Setup'ın Türkçe dosyası "Kurulmaya hazır" sayfasında "Sonraki"ye tıklayın diyor; o sayfadaki düğme "Kur".
+tr.ReadyLabel2a=Kuruluma başlamak için Kur üzerine tıklayın. Ayarları gözden geçirmek ya da değiştirmek için Önceki üzerine tıklayın.
+tr.ReadyLabel2b=Kuruluma başlamak için Kur üzerine tıklayın.
+
 [CustomMessages]
 en.ClosingApp=Closing KD Download Manager…
 tr.ClosingApp=KD Download Manager kapatılıyor…

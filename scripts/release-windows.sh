@@ -44,8 +44,9 @@ for ARCH in arm64 x64; do
     if [[ ! -f "Windows/dist/$ZIP" || ! -f "Windows/dist/$SETUP" ]]; then
         if [[ -z "${SYNCED:-}" ]]; then
             echo "→ Kaynaklar sanal makineye kopyalanıyor ve Windows testleri orada çalışıyor…"
-            # Gerçek indirme testleri (aria2c.exe) paketlenen araçlarla çalışsın; sanal makine arm64.
-            Windows/scripts/vm-sync.sh "\$env:PATH = 'C:\\kd\\src\\Windows\\dist\\tools-arm64;' + \$env:PATH; dotnet test Tests\\Windows --nologo -v quiet" \
+            # Gerçek indirme testleri (aria2c.exe, HLS için yt-dlp.exe ve ffmpeg.exe) paketlenen araçlarla çalışsın;
+            # yt-dlp ve ffmpeg kendi alt klasörlerinde duruyor. Sanal makine arm64.
+            Windows/scripts/vm-sync.sh "\$t = 'C:\\kd\\src\\Windows\\dist\\tools-arm64'; \$env:PATH = \"\$t;\$t\\yt-dlp;\$t\\ffmpeg;\" + \$env:PATH; dotnet test Tests\\Windows --nologo -v quiet" \
                 || fail "Windows sanal makinesine ulaşılamadı ya da testler orada geçmedi; Windows'ta Windows\\scripts\\package.ps1 -Version $VERSION çalıştırıp paketleri Windows/dist'e kopyalayabilirsiniz"
             SYNCED=1
         fi
