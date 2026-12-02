@@ -301,7 +301,7 @@ public class Aria2DownloadTests : IDisposable
     [WindowsFact]
     public async Task BroadcomNameAndContent()
     {
-        if (Tools.Find("aria2c") == null) return;
+        Assert.NotNull(Tools.Find("aria2c"));
         var name = $"VMware-Fusion-{Guid.NewGuid().ToString("N")[..6]}.dmg";
         var content = TestServer.Pattern(2_500_000);
         server.Route("/", TestServer.Response.File(content, new() { ["Content-Disposition"] = "filename=" + name }));
