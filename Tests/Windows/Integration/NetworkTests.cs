@@ -273,6 +273,49 @@ public class UpdaterTests : IDisposable
     }
 
     [Fact]
+    public async Task DownloadRedrawsAtMostOncePerPercent()
+    {
+        // 1.9.x'te her okumada (~16 KB) durum değişiyor, Ayarlar sayfası baştan çiziliyordu; 100+ MB'lık kurulumda
+        // pencere %0'da donup Windows tarafından kapatılıyordu.
+        var arch = AppUpdater.Architecture;
+        var setup = $"KDDownloadManager-Windows-{arch}-99.6.0-Setup.exe";
+        var data = TestServer.Pattern(30_000_000, 7);
+        server.Route("/dl/" + setup, TestServer.Response.File(data));
+        server.Route("/dl/" + setup + ".sig", TestServer.Response.Text(Convert.ToBase64String(Sign(data))));
+        Release("v99.6.0", setup, setup + ".sig");
+        await AppUpdater.Shared.Check();
+        Assert.IsType<AppUpdater.UpdateState.Available>(AppUpdater.Shared.State);
+
+        var progress = new List<double>();
+        void Count() { if (AppUpdater.Shared.State is AppUpdater.UpdateState.Downloading d) progress.Add(d.Progress); }
+        AppUpdater.Shared.Changed += Count;
+        try
+        {
+            AppUpdater.Shared.Install();
+            Assert.True(await TestEnvironment.WaitUntil(() => AppUpdater.Shared.State is AppUpdater.UpdateState.Failed, 60));
+        }
+        finally { AppUpdater.Shared.Changed -= Count; }
+
+        // İndirme bitti, imza doğrulandı; içerik gerçek bir kurulum olmadığı için sürüm denetiminde durdu (kurulmadı).
+        Assert.Equal("İndirilen paket beklenen sürüm değil; kurulmadı", ((AppUpdater.UpdateState.Failed)AppUpdater.Shared.State).Message);
+        Assert.InRange(progress.Count, 2, 102);
+        Assert.Equal(progress.OrderBy(p => p), progress);
+        Assert.Equal(1.0, progress[^1]);
+    }
+
+    [Theory]
+    [InlineData(0, 1000, 0)]
+    [InlineData(9, 1000, 0)]
+    [InlineData(10, 1000, 1)]
+    [InlineData(999, 1000, 99)]
+    [InlineData(1000, 1000, 100)]
+    [InlineData(5000, 1000, 100)]
+    [InlineData(500, 0, 0)]
+    [InlineData(150_000_000, 160_000_000, 93)]
+    public void ProgressPercent(long done, long expected, int percent) =>
+        Assert.Equal(percent, AppUpdater.ProgressPercent(done, expected));
+
+    [Fact]
     public async Task OddResponses()
     {
         server.Route("/releases/latest", TestServer.Response.Code(404));

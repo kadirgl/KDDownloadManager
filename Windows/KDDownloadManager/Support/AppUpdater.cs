@@ -282,19 +282,33 @@ public sealed partial class AppUpdater
         using var memory = new MemoryStream();
         var buffer = new byte[256 * 1024];
         int read;
+        // Every state change redraws the settings page on the UI thread. The network hands over ~16 KB at a time, so
+        // reporting each read meant thousands of redraws for a 100+ MB setup: the window froze at 0% and Windows
+        // closed it as not responding (1.9.x → 1.10.0). Report whole percents only: at most 101 redraws.
+        var reported = 0;
         while ((read = await source.ReadAsync(buffer, token)) > 0)
         {
             memory.Write(buffer, 0, read);
             if (memory.Length > MaximumSize) throw new UpdateException(L.T("Güncelleme dosyası beklenenden büyük"));
-            if (expected > 0) State = new UpdateState.Downloading(release, Math.Min(1, (double)memory.Length / expected));
+            if (ProgressPercent(memory.Length, expected) is var percent && percent > reported)
+            {
+                reported = percent;
+                State = new UpdateState.Downloading(release, percent / 100.0);
+            }
         }
-        var archive = CorruptedForTesting(memory.ToArray());
         token.ThrowIfCancellationRequested();
 
-        if (!Verify(archive, signature, key)) throw new UpdateException(L.T("Güncellemenin imzası doğrulanamadı; kurulmadı"));
+        // Copying and checking 100+ MB takes a moment; not on the UI thread.
+        var archive = await Task.Run(() => CorruptedForTesting(memory.ToArray()), token);
+        if (!await Task.Run(() => Verify(archive, signature, key), token))
+            throw new UpdateException(L.T("Güncellemenin imzası doğrulanamadı; kurulmadı"));
         State = new UpdateState.Downloading(release, 1);
         return await Task.Run(() => release.IsSetup ? SaveSetup(archive, release.Version) : Unpack(archive, release.Version), token);
     }
+
+    /// <summary>Whole percent downloaded (0–100); 0 while the size is unknown.</summary>
+    public static int ProgressPercent(long done, long expected) =>
+        expected > 0 ? (int)Math.Min(100, done * 100 / expected) : 0;
 
     /// <summary>Ed25519 (RFC 8032), as CryptoKit's Curve25519.Signing on macOS.</summary>
     public static bool Verify(byte[] data, byte[] signature, byte[] publicKey)
