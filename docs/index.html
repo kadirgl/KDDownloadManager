@@ -717,12 +717,18 @@ const findAsset = (releases, patterns) => {
   }
   return null;
 };
+// GitHub'ın sürüm listesi yeni çıkan sürümü bazen dakikalarca göstermiyor (1.10.1'de oldu); "latest" ise hemen
+// gösteriyor. O yüzden ikisi birden sorulur, latest listede yoksa başa eklenir.
+const json = (url) => fetch(url).then((r) => (r.ok ? r.json() : null)).catch(() => null);
 Promise.all([
-  fetch('https://api.github.com/repos/kadirgl/KDDownloadManager/releases?per_page=10').then((r) => (r.ok ? r.json() : [])),
+  json('https://api.github.com/repos/kadirgl/KDDownloadManager/releases?per_page=10'),
+  json('https://api.github.com/repos/kadirgl/KDDownloadManager/releases/latest'),
   architecture,
 ])
-  .then(([list]) => {
-    const releases = (Array.isArray(list) ? list : []).filter((r) => !r.draft && !r.prerelease);
+  .then(([list, latest]) => {
+    const all = Array.isArray(list) ? list : [];
+    if (latest?.tag_name && !all.some((r) => r.tag_name === latest.tag_name)) all.unshift(latest);
+    const releases = all.filter((r) => !r.draft && !r.prerelease);
     const found = {
       mac: findAsset(releases, [/^KDDownloadManager-\d[\d.]*\.dmg$/, /^KDDownloadManager-\d[\d.]*\.zip$/]),
       x64: findAsset(releases, [/^KDDownloadManager-Windows-x64-[\d.]+-Setup\.exe$/, /^KDDownloadManager-Windows-x64-[\d.]+\.zip$/]),
