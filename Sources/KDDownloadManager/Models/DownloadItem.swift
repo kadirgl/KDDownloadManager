@@ -44,6 +44,44 @@ enum DownloadSource: Equatable {
         return videoHostList.contains { host == $0 || host.hasSuffix("." + $0) }
     }
 
+    /// Akış listesi adresinden (HLS/DASH) dosya adı: "…/film-adi/master.txt" → "film adi". Listenin kendi adı
+    /// anlamlıysa o ("konferans.m3u8" → "konferans"); "master", "index", "sublist_2" gibi anlamsızsa üstteki
+    /// klasörlerden anlamlı olanı, o da yoksa "site.com videosu". Liste adresi değilse (sayfa) nil: yt-dlp
+    /// sayfanın başlığını kendisi bulur.
+    static func streamName(for link: String) -> String? {
+        guard let url = URL(string: link), let host = url.host, !isKnownVideoSite(link) else { return nil }
+        let components = url.path.split(separator: "/").map { String($0).removingPercentEncoding ?? String($0) }
+        guard let file = components.last, let dot = file.lastIndex(of: ".") else { return nil }
+        let stem = String(file[..<dot])
+        guard ["m3u8", "m3u", "mpd", "txt"].contains(file[file.index(after: dot)...].lowercased()) else { return nil }
+        if !isGenericStreamName(stem) { return readable(stem) }
+        if let folder = components.dropLast().reversed().first(where: { !isGenericStreamName($0) && !isGenericFolder($0) }) {
+            return readable(folder)
+        }
+        return String(localized: "\(host.replacingOccurrences(of: "www.", with: "")) videosu")
+    }
+
+    /// Oynatıcıların ve sunucuların liste/klasör adları: video hakkında bir şey söylemiyor.
+    static func isGenericStreamName(_ name: String) -> Bool {
+        let lower = name.lowercased()
+        if lower.count < 3 || lower.allSatisfy({ $0.isNumber || $0 == "p" }) { return true }
+        if lower.allSatisfy(\.isHexDigit) && lower.count >= 12 { return true }
+        if lower.wholeMatch(of: /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/) != nil { return true }
+        // "master", "sublist_aud2", "chunklist_w123", "video_1080p", "index-v1-a1", "v720"…
+        return lower.wholeMatch(of: /(master|index|playlist|manifest|main|prog_index|mono|stereo|source|default|live|chunklist|sublist|media|stream|video|hls|dash|output|list|tracks?|audio|subs?|segments?|init|iframes?|[va][0-9]+)([-_ .]?([0-9]+[a-z]{0,2}|[a-z]{1,5}[0-9]+|aud|audio|vid|video|subs?|hd|sd|[va]))*/) != nil
+    }
+
+    private static func isGenericFolder(_ name: String) -> Bool {
+        let lower = name.lowercased()
+        return lower.count > 80 || !lower.contains(where: \.isLetter)
+            || ["videos", "vod", "content", "cdn", "files", "static", "assets", "hls", "dash", "streams", "movies", "film", "films",
+                "media", "uploads", "storage", "public", "embed", "player", "play", "watch"].contains(lower)
+    }
+
+    private static func readable(_ name: String) -> String {
+        name.replacing(/[-_+.]+/, with: " ").trimmingCharacters(in: .whitespaces)
+    }
+
     static func looksLikeLink(_ text: String) -> Bool {
         let lower = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         return ["http://", "https://", "ftp://", "magnet:"].contains { lower.hasPrefix($0) }
@@ -98,6 +136,9 @@ final class DownloadItem: Identifiable {
     var preferredName: String?
     /// İndirmenin bittiği an (Tamamlanan'daki "Bugün 14:32" ve sıralama için).
     var completedAt: Date?
+    /// HLS ana listesinden seçilen kalitenin tam yüksekliği ve ses parçası (eklentiden gelir).
+    var videoHeight: Int?
+    var audioTrack: AudioTrack?
     /// Video sitelerinde indirilecek kalite.
     var quality: VideoQuality = .auto {
         didSet {

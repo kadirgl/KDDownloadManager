@@ -321,7 +321,8 @@ final class YtDlpEngine: DownloadEngine {
             "--progress-template",
             "download:KDPROG %(progress.{status,downloaded_bytes,total_bytes,total_bytes_estimate,speed,filename})j"
         ]
-        arguments += Self.formatArguments(for: item.quality, ffmpeg: Executables.find("ffmpeg"))
+        arguments += Self.formatArguments(for: item.quality, height: item.videoHeight, audioTrack: item.audioTrack,
+                                          ffmpeg: Executables.find("ffmpeg"))
         arguments += Executables.javaScriptRuntimeArguments
         if let cookies, (try? CookieVault.writeNetscapeFile(cookies, to: Self.cookieFile(for: item.id))) != nil {
             arguments += ["--cookies", Self.cookieFile(for: item.id).path]
@@ -360,27 +361,54 @@ final class YtDlpEngine: DownloadEngine {
     }
 
     /// Kaliteye göre biçim seçimi. Görüntü ve ses ayrı inip ffmpeg ile MP4'te birleşir.
-    static func formatArguments(for quality: VideoQuality, ffmpeg: URL?) -> [String] {
+    /// `height`: HLS ana listesinden seçilen kalitenin tam yüksekliği (540p gibi basamak dışı kaliteler için).
+    /// `audioTrack`: HLS'te birden fazla ses parçası varsa (dublaj / orijinal) istenen; önce adıyla, sonra
+    /// diliyle aranır, bulunamazsa en iyi ses.
+    static func formatArguments(for quality: VideoQuality, height: Int? = nil, audioTrack: AudioTrack? = nil,
+                                ffmpeg: URL?) -> [String] {
+        let resolution = height.map(String.init) ?? quality.rawValue
         guard let ffmpeg else {
             // ffmpeg yoksa birleştirme/dönüştürme gerektirmeyen tek dosyalık biçimler.
             switch quality {
             case .audio: return ["-f", "ba[ext=m4a]/ba/b"]
-            case .auto: return ["-f", "b"]
-            default: return ["-f", "b", "-S", "res:\(quality.rawValue)"]
+            case .auto: return ["-f", "b"] + (height.map { ["-S", "res:\($0)"] } ?? [])
+            default: return ["-f", "b", "-S", "res:\(resolution)"]
             }
         }
         let tools = ["--ffmpeg-location", ffmpeg.path]
+        let audio = audioSelectors(audioTrack)
+        let video = (audio.map { "bv*+\($0)" } + ["bv*+ba", "b"]).joined(separator: "/")
         switch quality {
         case .audio:
-            return tools + ["-f", "ba/b", "-x", "--audio-format", "mp3", "--audio-quality", "0"]
-        case .auto:
+            return tools + ["-f", (audio + ["ba", "b"]).joined(separator: "/"), "-x", "--audio-format", "mp3", "--audio-quality", "0"]
+        case .auto where height == nil:
             // Mac'te QuickTime'ın açabildiği H.264/AAC'nin en iyisi.
-            return tools + ["-f", "bv*+ba/b", "-S", "vcodec:h264,res,acodec:aac", "--merge-output-format", "mp4"]
+            return tools + ["-f", video, "-S", "vcodec:h264,res,acodec:aac", "--merge-output-format", "mp4"]
         default:
             // Seçilen yüksekliği aşmayan en iyi çözünürlük; o çözünürlükte H.264 varsa o tercih edilir.
             // 1080p üstü YouTube'da genelde VP9/AV1'dir (IINA/VLC oynatır, QuickTime oynatmayabilir).
-            return tools + ["-f", "bv*+ba/b", "-S", "res:\(quality.rawValue),vcodec:h264,acodec:aac", "--merge-output-format", "mp4"]
+            return tools + ["-f", video, "-S", "res:\(resolution),vcodec:h264,acodec:aac", "--merge-output-format", "mp4"]
         }
+    }
+
+    /// Ses parçasını seçen yt-dlp süzgeçleri: HLS'teki NAME yt-dlp'de `format_note`, LANGUAGE `language` oluyor.
+    /// Aynı adlı birkaç parça varsa (aynı ses, farklı kodek) yt-dlp adın sonuna ", low"/", high" ekliyor; ad bu
+    /// yüzden kalıpla aranır ("English", "English, high" eşleşir; "Türkçe" "Türkçe Dublaj"ı eşleştirmez).
+    static func audioSelectors(_ track: AudioTrack?) -> [String] {
+        guard let track else { return [] }
+        var selectors: [String] = []
+        let name = String(track.name.unicodeScalars.filter { $0.value >= 0x20 && $0 != "\u{7F}" }.prefix(120))
+            .trimmingCharacters(in: .whitespaces)
+        if !name.isEmpty {
+            let pattern = name.map { #"\^$.|?*+()[]{}"#.contains($0) ? "\\\($0)" : String($0) }.joined()
+            let quoted = pattern.replacingOccurrences(of: "\"", with: "\\\"")
+            selectors.append("ba[format_note~=\"^\(quoted)(, .*)?$\"]")
+        }
+        let language = track.language.trimmingCharacters(in: .whitespaces)
+        if !language.isEmpty, language.count <= 35, language.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }) {
+            selectors.append("ba[language=\(language)]")
+        }
+        return selectors
     }
 
     /// Uygulamanın yt-dlp'ye yazdırdığı satır başları.
@@ -414,7 +442,8 @@ final class YtDlpEngine: DownloadEngine {
         switch tag {
         case "KDINFO":
             guard let info = Self.decode(payload) else { return }
-            if let title = info["title"]?.stringValue, item.fileName != title {
+            // Ad eklentiden (videonun adı) ya da kullanıcıdan geldiyse yt-dlp'nin bulduğu "master" gibi başlık onu ezmez.
+            if item.preferredName == nil, let title = info["title"]?.stringValue, item.fileName != title {
                 item.fileName = title
             }
             // Görüntü + ses ayrı biçimlerse boyutları ayrı geliyor; kesin boyut yoksa tahmini kullan.

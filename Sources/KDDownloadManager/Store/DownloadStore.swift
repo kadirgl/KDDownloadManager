@@ -394,6 +394,7 @@ final class DownloadStore {
         insert(requests.filter { request in
             guard DownloadSource.looksLikeLink(request.url) else { return false }
             let key = "\(request.url)|\(request.quality?.rawValue ?? "")|\(request.video == true)|\(request.saveAs ?? "")"
+                + "|\(request.height ?? 0)|\(request.audioTrack?.name ?? "")|\(request.audioTrack?.language ?? "")"
             guard recentRequests[key] == nil else { return false }
             recentRequests[key] = now
             return true
@@ -434,6 +435,12 @@ final class DownloadStore {
             // Tarayıcının (ya da sunucunun) verdiği ad aria2'ye de verilir; yoksa aria2 adı adresten çıkarıyor
             // ve "/?file=x.dmg" gibi adreslerde dosyaya "index.html" diyordu.
             item.preferredName = saveAs ?? (item.source == .direct ? name.map(Self.sanitizedFileName).flatMap { $0.isEmpty ? nil : $0 } : nil)
+            if item.preferredName == nil, item.source == .video,
+               let stream = DownloadSource.streamName(for: item.url).map(Self.sanitizedFileName), !stream.isEmpty {
+                // Adı verilmeden eklenen akış listesi ("…/film-adi/master.txt"): yt-dlp başlık olarak "master"
+                // buluyor; ad adresin anlamlı kısmından ya da siteden verilir.
+                item.preferredName = stream
+            }
             if let chosen {
                 // Seçilen yerde aynı adlı dosya varsa kullanıcı pencerede "Değiştir"i onaylamıştır; eskisi Çöp
                 // Sepeti'ne gider (Chrome'un kendisi de üzerine yazıyordu; böylece geri alınabilir).
@@ -451,6 +458,8 @@ final class DownloadStore {
             item.userAgent = request.userAgent
             item.cookies = request.cookies
             item.quality = request.quality ?? .auto
+            item.videoHeight = request.height
+            item.audioTrack = request.audioTrack
             if let jar = request.cookieJar, let site = CookieVault.site(of: item.url) {
                 CookieVault.shared.store(jar, for: site)
             }

@@ -266,7 +266,7 @@ public sealed partial class YtDlpEngine : IDownloadEngine
             "--print", "after_move:KDFILE %(filepath)s",
             "--progress-template", "download:KDPROG %(progress.{status,downloaded_bytes,total_bytes,total_bytes_estimate,speed,filename})j",
         };
-        arguments.AddRange(FormatArguments(item.Quality, Tools.Find("ffmpeg")));
+        arguments.AddRange(FormatArguments(item.Quality, Tools.Find("ffmpeg"), item.VideoHeight, item.AudioTrack));
         arguments.AddRange(Tools.JavaScriptRuntimeArguments());
         if (cookies != null)
         {
@@ -302,26 +302,55 @@ public sealed partial class YtDlpEngine : IDownloadEngine
         return arguments;
     }
 
-    /// <summary>Format choice by quality; video and audio are merged into MP4 by ffmpeg.</summary>
-    public static List<string> FormatArguments(VideoQuality quality, string? ffmpeg)
+    /// <summary>
+    /// Format choice by quality; video and audio are merged into MP4 by ffmpeg. <paramref name="height"/>: the exact height
+    /// picked from an HLS master playlist (for heights between the steps, like 540p). <paramref name="audioTrack"/>: the
+    /// audio track wanted when an HLS stream has several (dubbed / original); looked for by name, then by language, else
+    /// the best audio.
+    /// </summary>
+    public static List<string> FormatArguments(VideoQuality quality, string? ffmpeg, int? height = null, AudioTrack? audioTrack = null)
     {
+        var resolution = height?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? quality.Raw();
         if (ffmpeg == null)
         {
             return quality switch
             {
                 VideoQuality.Audio => ["-f", "ba[ext=m4a]/ba/b"],
-                VideoQuality.Auto => ["-f", "b"],
-                _ => ["-f", "b", "-S", "res:" + quality.Raw()],
+                VideoQuality.Auto when height == null => ["-f", "b"],
+                _ => ["-f", "b", "-S", "res:" + resolution],
             };
         }
         List<string> tools = ["--ffmpeg-location", Path.GetDirectoryName(ffmpeg)!];
+        var audio = AudioSelectors(audioTrack);
+        var video = string.Join("/", audio.Select(a => "bv*+" + a).Concat(["bv*+ba", "b"]));
         return quality switch
         {
-            VideoQuality.Audio => [.. tools, "-f", "ba/b", "-x", "--audio-format", "mp3", "--audio-quality", "0"],
+            VideoQuality.Audio => [.. tools, "-f", string.Join("/", audio.Concat(["ba", "b"])), "-x", "--audio-format", "mp3", "--audio-quality", "0"],
             // H.264/AAC plays everywhere on Windows (Movies & TV, Media Player).
-            VideoQuality.Auto => [.. tools, "-f", "bv*+ba/b", "-S", "vcodec:h264,res,acodec:aac", "--merge-output-format", "mp4"],
-            _ => [.. tools, "-f", "bv*+ba/b", "-S", $"res:{quality.Raw()},vcodec:h264,acodec:aac", "--merge-output-format", "mp4"],
+            VideoQuality.Auto when height == null => [.. tools, "-f", video, "-S", "vcodec:h264,res,acodec:aac", "--merge-output-format", "mp4"],
+            _ => [.. tools, "-f", video, "-S", $"res:{resolution},vcodec:h264,acodec:aac", "--merge-output-format", "mp4"],
         };
+    }
+
+    /// <summary>
+    /// yt-dlp filters that pick the audio track: HLS's NAME becomes <c>format_note</c>, LANGUAGE <c>language</c>. When several
+    /// tracks share a name (same audio, different codecs) yt-dlp appends ", low"/", high", so the name is matched as a
+    /// pattern ("English" and "English, high" match; "Türkçe" doesn't match "Türkçe Dublaj").
+    /// </summary>
+    public static List<string> AudioSelectors(AudioTrack? track)
+    {
+        var selectors = new List<string>();
+        if (track == null) return selectors;
+        var name = new string(track.Name.Where(c => c >= ' ' && c != '\x7f').Take(120).ToArray()).Trim();
+        if (name.Length > 0)
+        {
+            var pattern = string.Concat(name.Select(c => @"\^$.|?*+()[]{}".Contains(c) ? "\\" + c : c.ToString()));
+            selectors.Add($"ba[format_note~=\"^{pattern.Replace("\"", "\\\"")}(, .*)?$\"]");
+        }
+        var language = track.Language.Trim();
+        if (language.Length is > 0 and <= 35 && language.All(c => char.IsAsciiLetterOrDigit(c) || c == '-'))
+            selectors.Add($"ba[language={language}]");
+        return selectors;
     }
 
     static string? Str(JsonNode? n) => n is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
@@ -362,7 +391,8 @@ public sealed partial class YtDlpEngine : IDownloadEngine
             case "KDINFO":
             {
                 if (Decode(payload) is not JsonObject info) return;
-                if (Str(info["title"]) is { } title) item.FileName = title;
+                // A name from the extension (the video's title) or the user isn't replaced by yt-dlp's "master".
+                if (item.PreferredName == null && Str(info["title"]) is { } title) item.FileName = title;
                 var exact = info["requested_formats.:.filesize"] as JsonArray ?? [];
                 var approx = info["requested_formats.:.filesize_approx"] as JsonArray ?? [];
                 var count = Math.Max(exact.Count, approx.Count);

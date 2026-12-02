@@ -1,7 +1,8 @@
 import {
   QUALITIES, VIDEO_HOSTS, accentColor, classifyStream, describe, fetchFormats, flashBadge, isAppRunning,
-  isDownloadable, isVideoPage, sayHello, sendStream, sendToApp, streamSaveAs, t,
+  isDownloadable, isVideoPage, resolveVideoTitle, sayHello, sendStream, sendToApp, streamSaveAs, t,
 } from "./app.js";
+import { addStream, mightBePlaylist, parsePlaylist, readPlaylist, streamChoices } from "./hls.js";
 import { registerTakeover } from "./takeover.js";
 
 const MENU_LINK = "kd-link";
@@ -114,7 +115,10 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
       // site yt-dlp'nin özel olarak tanıdığı bir siteyse sayfanın kendisini yt-dlp'ye gönder.
       if (isDownloadable(info.srcUrl) && !isVideoPage(info.pageUrl)) {
         const extension = info.srcUrl.match(/\.(mp4|webm|m4v|mov|mkv|mp3|m4a|ogg|wav)(\?|$)/i)?.[1] ?? "mp4";
-        const saveAs = streamSaveAs({ kind: "file", extension }, tab?.title);
+        const title = await resolveVideoTitle({
+          tabId: tab?.id, frameId: info.frameId ?? 0, tabTitle: tab?.title, pageUrl: info.pageUrl,
+        });
+        const saveAs = streamSaveAs({ kind: "file", extension }, title);
         flashBadge(await sendToApp([await describe(info.srcUrl, { referrer: info.pageUrl, saveAs })]));
         return;
       }
@@ -197,14 +201,34 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       flashBadge(ok);
       return ok;
     },
-    // Bu sekmede yakalanan video akışları (açılır pencere sekme kimliğini kendisi gönderiyor).
-    "streams": async () => tabStreams(message.tabId ?? sender.tab?.id),
+    // Bu sekmede yakalanan videolar, menüde gösterilecek biçimde: ana listeler kaliteleri ve ses parçalarıyla,
+    // alt listeler (tek kalite, yalnızca ses, altyazı) olmadan (açılır pencere sekme kimliğini kendisi gönderiyor).
+    // Sayfadaki buton oynatılan videonun doğrudan adresini de gönderebilir (`direct`).
+    "streams": async () => {
+      const streams = await tabStreams(message.tabId ?? sender.tab?.id);
+      const direct = message.direct;
+      if (direct?.url && /^https?:/i.test(direct.url) && !streams.some((s) => s.url === direct.url)) {
+        streams.push({ kind: direct.kind, url: direct.url, extension: direct.extension });
+      }
+      return streamChoices(streams);
+    },
+    // Videonun adı: oynatıcının çerçevesinin bilgileri (`meta`), üst sayfanınkiler ve sekmenin başlığı.
+    "page-title": async () => resolveVideoTitle({
+      tabId: message.tabId ?? sender.tab?.id, frameId: message.tabId ? 0 : sender.frameId ?? 0,
+      meta: message.meta ?? null, tabTitle: message.tabTitle ?? sender.tab?.title, pageUrl: sender.tab?.url ?? message.pageUrl,
+    }),
     "stream-download": async () => {
+      const title = message.title ?? await resolveVideoTitle({
+        tabId: sender.tab?.id, frameId: sender.frameId ?? 0, meta: message.meta ?? null,
+        tabTitle: sender.tab?.title ?? message.pageTitle, pageUrl: sender.tab?.url ?? message.pageUrl,
+      });
       // Gömülü oynatıcıdaki (iframe) videonun sunucusu genelde oynatıcının adresini referrer bekliyor.
       const ok = await sendStream(message.stream, {
         pageUrl: sender.url ?? sender.tab?.url ?? message.pageUrl,
-        pageTitle: sender.tab?.title ?? message.pageTitle,
+        title,
         quality: message.quality,
+        height: message.height,
+        audio: message.audio,
       });
       flashBadge(ok);
       return ok;
@@ -238,7 +262,11 @@ registerTakeover();
 // --- Sayfalarda oynatılan video akışlarını yakalama ---------------------------------------------
 // yt-dlp'nin tanımadığı sitelerde video, sayfanın açtığı HLS/DASH listesi ya da doğrudan dosya olarak
 // gelir; bunlar ağ trafiğinden yakalanıp sekme başına (en fazla 15) saklanır. Araç çubuğu ikonunda o
-// sekmede bulunan akış sayısı görünür.
+// sekmede bulunan video sayısı görünür.
+//
+// HLS listeleri içeriğinden ("#EXTM3U") tanınır: siteler onları ".txt" ya da uzantısız da sunuyor. Liste
+// okunur; ana listeyse kaliteleri ve ses parçaları saklanır, onun alt listeleri (tek kalite, yalnızca ses,
+// altyazı) ayrı video olarak saklanmaz.
 
 const STREAM_LIMIT = 15;
 const streamKey = (tabId) => `streams:${tabId}`;
@@ -257,11 +285,50 @@ function rememberStream(tabId, stream) {
 }
 
 async function saveStream(tabId, stream) {
-  const streams = await tabStreams(tabId);
-  if (streams.some((s) => s.url === stream.url)) return;
-  const updated = [stream, ...streams].slice(0, STREAM_LIMIT);
+  const updated = addStream(await tabStreams(tabId), stream, STREAM_LIMIT);
+  if (!updated) return;
   await chrome.storage.session.set({ [streamKey(tabId)]: updated });
   await showStreamCount(tabId, updated.length);
+}
+
+// Okunan liste adresleri (sekme + adres): canlı yayınlarda oynatıcı aynı listeyi birkaç saniyede bir yeniden
+// istiyor; her seferinde yeniden okunmasın.
+const inspected = new Set();
+
+// Liste olabilecek bir yanıtın içeriği okunur. Önce eklentinin kendisi ister; sunucu reddederse (referrer ya
+// da çerez bekleyen sunucular) videonun oynadığı çerçeve, oynatıcının yaptığı gibi ister.
+async function inspectStream(details, stream) {
+  const key = `${details.tabId} ${details.url}`;
+  if (inspected.has(key)) return;
+  if (inspected.size > 2000) inspected.clear();
+  inspected.add(key);
+  const text = await playlistText(details.url) ?? await framePlaylistText(details);
+  const playlist = text ? parsePlaylist(text, details.url) : null;
+  if (!playlist) {
+    // Okunamayan .m3u8 yine de listelenir (eskisi gibi); türü belli olmayan yanıt ise video değildi.
+    if (stream) rememberStream(details.tabId, { ...stream, url: details.url, time: Date.now() });
+    return;
+  }
+  const kept = playlist.type === "master" ? playlist : { type: "media", duration: playlist.duration };
+  rememberStream(details.tabId, { kind: "hls", url: details.url, time: Date.now(), playlist: kept });
+}
+
+async function playlistText(url) {
+  try {
+    return await readPlaylist(url);
+  } catch {
+    return null;
+  }
+}
+
+async function framePlaylistText(details) {
+  try {
+    const text = await chrome.tabs.sendMessage(details.tabId, { type: "kd-playlist", url: details.url },
+      { frameId: details.frameId ?? 0 });
+    return typeof text === "string" ? text : null;
+  } catch {
+    return null;
+  }
 }
 
 // Sekme bu arada kapanmış olabilir; arka planda önceden yüklenen (prerender) sayfaların sekmesi de henüz
@@ -273,6 +340,7 @@ async function showStreamCount(tabId, count) {
 }
 
 async function forgetStreams(tabId) {
+  for (const key of inspected) if (key.startsWith(`${tabId} `)) inspected.delete(key);
   await chrome.storage.session.remove(streamKey(tabId));
   chrome.action.setBadgeText({ tabId, text: "" }).catch(() => {});
 }
@@ -290,8 +358,13 @@ async function moveStreams(addedTabId, removedTabId) {
 chrome.webRequest.onHeadersReceived.addListener(
   (details) => {
     if (details.tabId < 0) return;
+    if (details.statusCode >= 400) return;
     const stream = classifyStream(details.url, details.responseHeaders);
-    if (stream) rememberStream(details.tabId, { ...stream, url: details.url, time: Date.now() });
+    if (stream?.kind === "hls" || (!stream && mightBePlaylist(details.url, details.responseHeaders))) {
+      inspectStream(details, stream);
+    } else if (stream) {
+      rememberStream(details.tabId, { ...stream, url: details.url, time: Date.now() });
+    }
   },
   { urls: ["http://*/*", "https://*/*"], types: ["media", "xmlhttprequest", "other"] },
   ["responseHeaders"],

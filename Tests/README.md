@@ -38,11 +38,14 @@ Tests/
 │   │   ├── ParsingTests          köprünün HTTP ayrıştırıcısı, eklenti isteği, JSON, hata metinleri, hız paylaşımı,
 │   │   │                         yt-dlp biçim seçimi, video kaliteleri
 │   │   ├── FileTests             dosya imzası, çerez dosyası (0600), listenin diske kaydı/bozuk kayıt
+│   │   ├── HLSTests              HLS: seçilen yükseklik ve ses parçası → yt-dlp, eklentinin verdiği ad, adsız liste adresi
 │   │   └── StoreTests            liste: ekleme, "(1)" adları, tekrarlar, duraklat/devam, sil/geri al, filtre/sıralama
 │   └── Integration/              yerel sunucu ve gerçek araçlarla
 │       ├── LinkProbeTests        Link ekle denetimi, Chrome indirmesini devralma kararı
 │       ├── Aria2DownloadTests    gerçek aria2c ile uçtan uca indirme (aria2c yoksa atlanır)
 │       ├── BridgeTests           eklenti kapısı: Origin denetimi, /add, /hello, /cookies
+│       ├── HLSDownloadTests      gerçek yt-dlp + ffmpeg: ".txt" adlı ana listeden seçilen kalite ve ses parçası iner
+│       │                         (yt-dlp ya da ffmpeg yoksa atlanır)
 │       ├── UpdaterTests          GitHub sürüm bilgisi, imzası tutmayan paketin reddi
 │       └── ConsistencyTests      eklenti kimliği = manifest anahtarı; Mac, Windows ve eklenti aynı değerlerde
 ├── Windows/                      dotnet test · xUnit · Mac'te de çalışır
@@ -51,9 +54,11 @@ Tests/
 │   ├── Support/                  geçici klasörler, sahte sunucu, sahte motor, [WindowsFact]
 │   ├── Unit/                     Mac'tekilerin karşılığı + her metnin İngilizce çevirisi var mı
 │   └── Integration/              link denetimi, köprü, güncelleyici (Setup > zip, mimari, yalnızca Mac'e çıkan sürüm),
-│                                 gerçek aria2c.exe (yalnızca Windows'ta)
+│                                 gerçek aria2c.exe ve yt-dlp.exe ile HLS (yalnızca Windows'ta)
 └── Extension/                    node --test
-    └── extension.test.mjs        manifest, paket dosyaları, dil dosyaları, video siteleri, akış yakalama
+    ├── extension.test.mjs        manifest, paket dosyaları, dil dosyaları, video siteleri, akış yakalama
+    └── hls.test.mjs              HLS listesini içerikten tanıma (".txt"), ana liste + alt listeleri tek video yapma,
+                                  kaliteler, ses parçaları, sayfa başlığından video adı (yerel sunucuyla)
 ```
 
 ## Güvenlik

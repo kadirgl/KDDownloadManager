@@ -19,7 +19,9 @@
   const BUTTON_HEIGHT = 34;
   const GAP = 8;
 
-  const { create, send, note, loading, header, option, qualityRows, footer, element, formatSize, t } = globalThis.KDMenu;
+  const {
+    create, send, note, loading, header, option, qualityRows, chips, footer, element, formatSize, formatDuration, t, TAGS,
+  } = globalThis.KDMenu;
 
   // Bu sürelerden sık olmamak üzere butonun yerinin boş olup olmadığına yeniden bakılır.
   const ROOM_CHECK_INTERVAL = 800;
@@ -102,15 +104,50 @@
     return { kind: "file", url: src, extension };
   }
 
-  function streamName(stream) {
-    let name;
-    try {
-      name = decodeURIComponent(new URL(stream.url).pathname.split("/").pop() || "");
-    } catch {
-      name = "";
-    }
-    const kind = { hls: t("streamHls"), dash: t("streamDash"), file: t("streamFile") }[stream.kind];
-    return name ? `${kind} · ${name}` : kind;
+  // Kalitesi bilinmeyen bir akışın satırı: türü ve süresi (adresin "index.txt" gibi son parçası değil).
+  function streamName(choice) {
+    const kind = { hls: t("streamHls"), dash: t("streamDash"), file: t("streamFile") }[choice.stream.kind];
+    const duration = formatDuration(choice.duration);
+    return duration ? `${kind} · ${duration}` : kind;
+  }
+
+  // Bulunan videoların satırları. HLS ana listesi tek video: kaliteleri (yüksekten düşüğe) ve ayrılmış
+  // "Sadece ses"; birden fazla ses parçası varsa (dublaj / orijinal) üstte seçilir, seçilmezse varsayılan
+  // parça gider. Birden fazla video varsa her biri "Video 2 · 1:42:10" gibi bir başlıkla ayrılır.
+  function streamRows(choices, meta, title) {
+    const rows = [];
+    const videos = choices.slice(0, 4);
+    videos.forEach((choice, index) => {
+      if (!choice.qualities.length) {
+        rows.push(option(menu, { name: streamName(choice), size: formatSize(choice.stream.size), glyph: "stream" },
+          { type: "stream-download", stream: choice.stream, meta }));
+        return;
+      }
+      if (videos.length > 1) {
+        const subtitle = [t("videoNumber", String(index + 1)), formatDuration(choice.duration)].filter(Boolean).join(" · ");
+        rows.push(element("div", "subheading", subtitle));
+      }
+      const fallback = choice.audio.find((track) => track.default) ?? null;
+      const messages = [];
+      if (choice.audio.length > 1) {
+        rows.push(chips(t("audioTrack"), choice.audio.map((track) => ({
+          label: track.name || track.language.toUpperCase(), selected: track === fallback,
+        })), (picked) => {
+          for (const message of messages) message.audio = choice.audio[picked];
+        }));
+      }
+      const message = (extra) => {
+        const entry = { type: "stream-download", stream: choice.stream, meta, title, audio: fallback, ...extra };
+        messages.push(entry);
+        return entry;
+      };
+      for (const quality of choice.qualities) {
+        rows.push(option(menu, { name: `${quality.height}p`, tag: TAGS[quality.quality], size: formatSize(quality.size), glyph: "stream" },
+          message({ quality: quality.quality, height: quality.height })));
+      }
+      rows.push(option(menu, { name: t("qualityAudio"), tag: "MP3", audio: true }, message({ quality: "audio" })));
+    });
+    return rows;
   }
 
   async function toggleMenu() {
@@ -127,7 +164,12 @@
     menu.show();
     menu.panel.replaceChildren(header(document.title), searching);
 
-    const [status, captured] = await Promise.all([send({ type: "video-status" }), send({ type: "streams" })]);
+    const meta = globalThis.KDPageMeta?.() ?? null;
+    const [status, captured, title] = await Promise.all([
+      send({ type: "video-status" }),
+      send({ type: "streams", direct: directStream(video) }),
+      send({ type: "page-title", meta }),
+    ]);
     if (!menuOpen()) return;
     if (status?.accent) menu.accent(status.accent);
     if (!status?.running) {
@@ -135,21 +177,18 @@
       return;
     }
 
-    // Yakalanan akışlar hemen gösterilir; yt-dlp'nin kaliteleri gelince üste eklenir.
-    const streams = captured ?? [];
-    const direct = directStream(video);
-    if (direct && !streams.some((s) => s.url === direct.url)) streams.unshift(direct);
-
+    // Yakalanan videolar hemen gösterilir; yt-dlp'nin kaliteleri gelince üste eklenir.
+    const choices = captured ?? [];
+    const pageTitle = title || document.title;
+    const duration = choices.length === 1 ? choices[0].duration : null;
     const streamSection = [];
-    if (streams.length > 0) {
-      streamSection.push(element("div", "heading", t("foundVideos")));
-      for (const stream of streams.slice(0, 6)) {
-        streamSection.push(option(menu, { name: streamName(stream), size: formatSize(stream.size), glyph: "stream" },
-          { type: "stream-download", stream }));
-      }
+    if (choices.length > 0) {
+      streamSection.push(element("div", "heading", t("foundVideos")), ...streamRows(choices, meta, title || undefined));
       // Akışlar varken iskelet kısa tutulur; asıl seçenekler zaten görünüyor.
       searching.querySelectorAll(".skeleton").forEach((row, index) => { if (index > 0) row.remove(); });
-      menu.panel.replaceChildren(header(document.title), searching, ...streamSection, footer());
+      menu.panel.replaceChildren(header(pageTitle, duration), searching, ...streamSection, footer());
+    } else {
+      menu.panel.replaceChildren(header(pageTitle), searching);
     }
 
     const formats = await formatsRequest;
@@ -160,7 +199,7 @@
     }
     if (formats?.options?.length) {
       menu.panel.replaceChildren(
-        header(formats.title ?? document.title, formats.duration),
+        header(formats.title ?? pageTitle, formats.duration),
         ...qualityRows(menu, pageUrl, formats),
         ...streamSection,
         footer(),

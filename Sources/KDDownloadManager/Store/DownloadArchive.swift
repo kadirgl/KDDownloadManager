@@ -45,6 +45,8 @@ struct DownloadArchive {
         var video: Bool?
         var preferredName: String?
         var completedAt: Date?
+        var videoHeight: Int?
+        var audioTrack: AudioTrack?
     }
 
     /// Okunamayan tek bir kayıt (bozuk satır, eski bir sürüme dönülünce tanınmayan bir değer) listenin
@@ -91,6 +93,8 @@ struct DownloadArchive {
             item.referrer = record.referrer
             item.userAgent = record.userAgent
             item.quality = record.quality ?? .auto
+            item.videoHeight = record.videoHeight
+            item.audioTrack = record.audioTrack
             return item
         }
     }
@@ -121,7 +125,9 @@ struct DownloadArchive {
                 quality: item.quality == .auto ? nil : item.quality,
                 video: item.source == .video && DownloadSource.detect(item.url) != .video ? true : nil,
                 preferredName: item.preferredName,
-                completedAt: item.completedAt
+                completedAt: item.completedAt,
+                videoHeight: item.videoHeight,
+                audioTrack: item.audioTrack
             )
         }
         let encoder = JSONEncoder()

@@ -41,6 +41,8 @@ public sealed class DownloadArchive(string path)
         public bool? Video { get; set; }
         public string? PreferredName { get; set; }
         public DateTimeOffset? CompletedAt { get; set; }
+        public int? VideoHeight { get; set; }
+        public AudioTrack? AudioTrack { get; set; }
     }
 
     static readonly JsonSerializerOptions Options = new()
@@ -97,6 +99,8 @@ public sealed class DownloadArchive(string path)
             Referrer = r.Referrer,
             UserAgent = r.UserAgent,
             Quality = r.Quality ?? VideoQuality.Auto,
+            VideoHeight = r.VideoHeight,
+            AudioTrack = r.AudioTrack,
         };
     }
 
@@ -124,6 +128,8 @@ public sealed class DownloadArchive(string path)
         Video = item.Source == DownloadSource.Video && DownloadSources.Detect(item.Url) != DownloadSource.Video ? true : null,
         PreferredName = item.PreferredName,
         CompletedAt = item.CompletedAt,
+        VideoHeight = item.VideoHeight,
+        AudioTrack = item.AudioTrack,
     }).ToList(), Options);
 
     public void Write(string json)

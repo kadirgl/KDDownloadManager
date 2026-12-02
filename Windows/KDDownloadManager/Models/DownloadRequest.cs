@@ -17,6 +17,17 @@ public sealed record BrowserCookie
 }
 
 /// <summary>
+/// The audio track picked from an HLS master playlist (dubbed, original language…): its NAME and LANGUAGE. yt-dlp looks for
+/// it by name first, then by language (see <see cref="Engine.YtDlpEngine.AudioSelectors"/>).
+/// </summary>
+public sealed record AudioTrack
+{
+    [JsonPropertyName("name")] public string Name { get; init; } = "";
+    [JsonPropertyName("language")] public string Language { get; init; } = "";
+    [JsonIgnore] public bool IsEmpty => Name.Length == 0 && Language.Length == 0;
+}
+
+/// <summary>
 /// A download request from the panel or the browser extension (same JSON as the macOS app's DownloadRequest).
 /// Fields the extension may add later are ignored; an unknown quality counts as automatic.
 /// </summary>
@@ -35,6 +46,10 @@ public sealed class DownloadRequest
     public string? Mime { get; set; }
     /// <summary>The full path the user picked in Chrome's "Save as" dialog (folder + name); the file goes there.</summary>
     public string? SavePath { get; set; }
+    /// <summary>The exact height of the quality picked from an HLS master playlist (e.g. 540); Quality is only the nearest step.</summary>
+    public int? Height { get; set; }
+    /// <summary>The audio track picked (or the default one) from an HLS master playlist.</summary>
+    public AudioTrack? AudioTrack { get; set; }
 
     public DownloadRequest() { }
     public DownloadRequest(string url, string? filename = null, VideoQuality? quality = null)
@@ -65,6 +80,15 @@ public sealed class DownloadRequest
             Mime = Str("mime"),
             SavePath = Str("savePath"),
         };
+        if (e.TryGetProperty("height", out var height) && height.ValueKind == JsonValueKind.Number
+            && height.TryGetInt32(out var h) && h is > 0 and <= 8640)
+            request.Height = h;
+        if (e.TryGetProperty("audioTrack", out var audio) && audio.ValueKind == JsonValueKind.Object)
+        {
+            string Field(string key) => audio.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString()! : "";
+            var track = new AudioTrack { Name = Field("name"), Language = Field("language") };
+            if (!track.IsEmpty) request.AudioTrack = track;
+        }
         if (e.TryGetProperty("cookieJar", out var jar) && jar.ValueKind == JsonValueKind.Array)
         {
             try { request.CookieJar = jar.Deserialize<List<BrowserCookie>>(); } catch (JsonException) { }

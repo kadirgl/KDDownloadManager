@@ -125,5 +125,17 @@
   },
   "downloadThisPage": {
     "message": "Bu sayfayı indir"
+  },
+  "videoNumber": {
+    "message": "Video $NUMBER$",
+    "placeholders": {
+      "number": {
+        "content": "$1",
+        "example": "2"
+      }
+    }
+  },
+  "audioTrack": {
+    "message": "Ses"
   }
 }

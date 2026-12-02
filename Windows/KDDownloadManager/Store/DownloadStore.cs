@@ -266,7 +266,8 @@ public sealed class DownloadStore : INotifyPropertyChanged
         Insert(requests.Where(request =>
         {
             if (!DownloadSources.LooksLikeLink(request.Url)) return false;
-            var key = $"{request.Url}|{request.Quality?.Raw()}|{request.Video == true}|{request.SaveAs}";
+            var key = $"{request.Url}|{request.Quality?.Raw()}|{request.Video == true}|{request.SaveAs}"
+                + $"|{request.Height}|{request.AudioTrack?.Name}|{request.AudioTrack?.Language}";
             if (recentRequests.ContainsKey(key)) return false;
             recentRequests[key] = now;
             return true;
@@ -322,11 +323,18 @@ public sealed class DownloadStore : INotifyPropertyChanged
                 if (File.Exists(target) && !stillDownloading) RecycleBin.Send(target);
             }
             item.PreferredName = saveAs ?? (item.Source == DownloadSource.Direct && name != null && SanitizedFileName(name) is { Length: > 0 } n ? n : null);
+            // A stream playlist added without a name (".../film-adi/master.txt"): yt-dlp's title would be "master"; the name
+            // comes from the meaningful part of the address or the site.
+            if (item.PreferredName == null && item.Source == DownloadSource.Video
+                && DownloadSources.StreamName(item.Url) is { } stream && SanitizedFileName(stream) is { Length: > 0 } streamName)
+                item.PreferredName = streamName;
             if (item.PreferredName != null) item.FileName = item.PreferredName;
             item.Referrer = request.Referrer;
             item.UserAgent = request.UserAgent;
             item.Cookies = request.Cookies;
             item.Quality = request.Quality ?? VideoQuality.Auto;
+            item.VideoHeight = request.Height;
+            item.AudioTrack = request.AudioTrack;
             if (request.CookieJar is { } jar && CookieVault.Site(item.Url) is { } site) CookieVault.Shared.Store(jar, site);
             item.SpeedLimit = speedLimit;
             // At the user's chosen place an old finished entry doesn't matter (its file is in the Recycle Bin); only a

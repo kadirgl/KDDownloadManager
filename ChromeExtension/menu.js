@@ -119,6 +119,17 @@ globalThis.KDMenu = (() => {
     }
     .size { flex: none; color: var(--secondary); font-size: 12px; font-variant-numeric: tabular-nums; }
     .divider { height: 1px; margin: 6px 10px; background: var(--divider); }
+    /* Ses parçası seçimi (dublaj / orijinal): küçük, seçilebilir kapsüller. */
+    .chips { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 2px 10px 6px; }
+    .chips-label { color: var(--secondary); font-size: 11.5px; margin-right: 2px; }
+    .chip {
+      max-width: 100%; padding: 3px 9px; border: 0; border-radius: 999px; background: var(--tag); color: inherit;
+      font-size: 11.5px; font-weight: 500; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    .chip:hover { filter: brightness(1.1); }
+    .chip[aria-checked="true"] { background: var(--accent); color: var(--on-accent); }
+    .chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+    .subheading { padding: 8px 10px 2px; color: var(--secondary); font-size: 12px; font-weight: 600; }
     .footer { display: flex; align-items: center; justify-content: center; gap: 6px; padding: 8px 10px 6px; color: var(--tertiary); font-size: 11.5px; }
     .footer svg { width: 11px; height: 11px; }
   `;
@@ -376,11 +387,35 @@ globalThis.KDMenu = (() => {
     return rows;
   }
 
+  // Seçilebilir kapsüller (tek seçim). `items`: [{ label, selected }]; seçilince onSelect(index).
+  function chips(label, items, onSelect) {
+    const row = element("div", "chips");
+    row.setAttribute("role", "radiogroup");
+    row.setAttribute("aria-label", label);
+    row.append(element("span", "chips-label", label));
+    const buttons = items.map((item, index) => {
+      const chip = element("button", "chip", item.label);
+      chip.type = "button";
+      chip.setAttribute("role", "radio");
+      chip.setAttribute("aria-checked", String(Boolean(item.selected)));
+      chip.title = item.label;
+      chip.addEventListener("click", () => {
+        buttons.forEach((b) => b.setAttribute("aria-checked", String(b === chip)));
+        onSelect(index);
+      });
+      return chip;
+    });
+    row.append(...buttons);
+    return row;
+  }
+
   function footer() {
     const row = element("div", "footer");
     row.append(icon("arrow"), element("span", "", t("sendsToApp")));
     return row;
   }
 
-  return { create, send, note, loading, header, option, qualityRows, footer, element, formatSize, t };
+  return {
+    create, send, note, loading, header, option, qualityRows, chips, footer, element, formatSize, formatDuration, t, TAGS,
+  };
 })();

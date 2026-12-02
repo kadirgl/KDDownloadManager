@@ -1,3 +1,5 @@
+import { safeName, videoTitle } from "./hls.js";
+
 // KD Download Manager uygulamasıyla konuşma: uygulama 127.0.0.1:47615'te dinliyor ve yalnızca bu eklentinin
 // kimliklerinden gelen istekleri kabul ediyor: Chrome Web Mağazası'nın verdiği kimlik ve uygulamayla gelen
 // paketlenmemiş kopyanın sabit kimliği (manifest'teki "key"; mağaza paketinde bu alan çıkarılıyor).
@@ -242,25 +244,57 @@ export function classifyStream(url, headers = []) {
   return null;
 }
 
-// Yakalanan akışın kaydedileceği ad: sayfanın başlığı (akış adresleri "index.m3u8" gibi anlamsız).
-export function streamSaveAs(stream, pageTitle) {
-  const title = (pageTitle || t("videoFallbackTitle")).replace(/[\\/:*?"<>|]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 120);
-  return stream.kind === "file" ? `${title}.${stream.extension}` : title;
+// Yakalanan akışın kaydedileceği ad: videonun adı (akış adresleri "index.m3u8", "master.txt" gibi anlamsız).
+export function streamSaveAs(stream, title) {
+  const name = safeName(title) || t("videoFallbackTitle");
+  return stream.kind === "file" ? `${name}.${stream.extension}` : name;
+}
+
+// Bir çerçevenin (frameId) sayfa bilgileri (content.js'teki pageMeta); alınamazsa null.
+export async function frameMeta(tabId, frameId = 0) {
+  if (tabId === undefined || tabId < 0) return null;
+  try {
+    return await chrome.tabs.sendMessage(tabId, { type: "kd-page-meta" }, { frameId }) ?? null;
+  } catch {
+    return null; // Sayfada içerik betiği yok (chrome:// sayfaları, eklenti yeni kuruldu).
+  }
+}
+
+// Videonun adı: oynatıcının bulunduğu çerçevenin bilgileri (`meta`), üst sayfanınkiler ve sekmenin başlığı;
+// hiçbirinden anlamlı bir ad çıkmazsa sitenin adı.
+export async function resolveVideoTitle({ tabId, frameId = 0, meta = null, tabTitle = "", pageUrl = "" } = {}) {
+  const top = frameId === 0 && meta ? null : await frameMeta(tabId, 0);
+  const title = videoTitle(meta ?? top ?? {}, meta ? top : null, tabTitle);
+  if (title) return title;
+  const host = hostSite(pageUrl);
+  return host ? `${host} ${t("videoFallbackTitle")}` : t("videoFallbackTitle");
 }
 
 // Yakalanan akışı uygulamaya gönderir: HLS/DASH yt-dlp ile, doğrudan dosya parçalı aria2 ile iner.
-export async function sendStream(stream, { pageUrl, pageTitle, quality } = {}) {
+// HLS ana listesinde `height` seçilen kalitenin yüksekliği, `audio` seçilen ses parçası ({ name, language }).
+export async function sendStream(stream, { pageUrl, title, quality, height, audio } = {}) {
   const request = await describe(stream.url, {
     referrer: pageUrl,
     video: stream.kind !== "file",
     quality,
-    saveAs: streamSaveAs(stream, pageTitle),
+    saveAs: streamSaveAs(stream, title),
   });
+  if (Number.isInteger(height) && height > 0) request.height = height;
+  if (audio && (audio.name || audio.language)) {
+    request.audioTrack = { name: audio.name ?? "", language: audio.language ?? "" };
+  }
   return sendToApp([request]);
 }
 
+// Menüde bir akışın adı: türü ve (varsa) süresi; süre yoksa adresin son parçası.
 export function streamLabel(stream) {
-  const name = decodeURIComponent(new URL(stream.url).pathname.split("/").pop() || t("streamFallbackName"));
+  let name = "";
+  try {
+    name = decodeURIComponent(new URL(stream.url).pathname.split("/").pop() || "");
+  } catch {
+    name = "";
+  }
+  name ||= t("streamFallbackName");
   const kind = { hls: t("streamHls"), dash: t("streamDash"), file: t("streamFile") }[stream.kind];
   const size = stream.size ? ` · ${(stream.size / 1048576).toFixed(0)} MB` : "";
   return { kind, name: name.length > 40 ? `${name.slice(0, 37)}…` : name, size };

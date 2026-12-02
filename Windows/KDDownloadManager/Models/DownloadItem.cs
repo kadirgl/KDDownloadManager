@@ -45,6 +45,51 @@ public static class DownloadSources
 
     public static bool IsKnownVideoSite(string link) => MatchesVideoHost(Host(link));
 
+    /// <summary>
+    /// A file name from a stream playlist's address (HLS/DASH): ".../film-adi/master.txt" → "film adi". The playlist's own
+    /// name if it means something ("konferans.m3u8" → "konferans"); for "master", "index", "sublist_2" and the like the
+    /// nearest meaningful folder, else "site.com video". Null when the address isn't a playlist (a page): yt-dlp finds
+    /// the page's title itself.
+    /// </summary>
+    public static string? StreamName(string link)
+    {
+        if (!Uri.TryCreate(link.Trim(), UriKind.Absolute, out var uri) || string.IsNullOrEmpty(uri.Host) || IsKnownVideoSite(link)) return null;
+        var parts = uri.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries).Select(Uri.UnescapeDataString).ToList();
+        if (parts.Count == 0) return null;
+        var file = parts[^1];
+        var dot = file.LastIndexOf('.');
+        if (dot < 0 || !new[] { "m3u8", "m3u", "mpd", "txt" }.Contains(file[(dot + 1)..].ToLowerInvariant())) return null;
+        var stem = file[..dot];
+        if (!IsGenericStreamName(stem)) return Readable(stem);
+        var folder = parts.Take(parts.Count - 1).Reverse().FirstOrDefault(p => !IsGenericStreamName(p) && !IsGenericFolder(p));
+        if (folder != null) return Readable(folder);
+        var host = uri.Host.StartsWith("www.") ? uri.Host[4..] : uri.Host;
+        return L.F("%@ videosu", host);
+    }
+
+    static readonly System.Text.RegularExpressions.Regex GenericStream = new(
+        @"^(master|index|playlist|manifest|main|prog_index|mono|stereo|source|default|live|chunklist|sublist|media|stream|video|hls|dash|output|list|tracks?|audio|subs?|segments?|init|iframes?|[va][0-9]+)([-_ .]?([0-9]+[a-z]{0,2}|[a-z]{1,5}[0-9]+|aud|audio|vid|video|subs?|hd|sd|[va]))*$",
+        System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+    static readonly System.Text.RegularExpressions.Regex Uuid = new(
+        "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    /// <summary>Playlist and folder names players and servers use: they say nothing about the video.</summary>
+    public static bool IsGenericStreamName(string name)
+    {
+        var lower = name.ToLowerInvariant();
+        if (lower.Length < 3 || lower.All(c => char.IsAsciiDigit(c) || c == 'p')) return true;
+        if (lower.Length >= 12 && lower.All(char.IsAsciiHexDigit)) return true;
+        return Uuid.IsMatch(lower) || GenericStream.IsMatch(lower);
+    }
+
+    static readonly HashSet<string> GenericFolders = ["videos", "vod", "content", "cdn", "files", "static", "assets", "hls", "dash",
+        "streams", "movies", "film", "films", "media", "uploads", "storage", "public", "embed", "player", "play", "watch"];
+
+    static bool IsGenericFolder(string name) =>
+        name.Length > 80 || !name.Any(char.IsLetter) || GenericFolders.Contains(name.ToLowerInvariant());
+
+    static string Readable(string name) => System.Text.RegularExpressions.Regex.Replace(name, "[-_+.]+", " ").Trim();
+
     public static bool LooksLikeLink(string text)
     {
         var lower = text.Trim().ToLowerInvariant();
@@ -153,6 +198,9 @@ public sealed class DownloadItem : INotifyPropertyChanged
     public string? Cookies { get; set; }
     public string? PreferredName { get; set; }
     public DateTimeOffset? CompletedAt { get; set; }
+    /// <summary>The exact height and audio track picked from an HLS master playlist (sent by the extension).</summary>
+    public int? VideoHeight { get; set; }
+    public AudioTrack? AudioTrack { get; set; }
 
     VideoQuality _quality = VideoQuality.Auto;
     public VideoQuality Quality

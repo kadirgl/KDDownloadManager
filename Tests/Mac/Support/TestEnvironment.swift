@@ -1,4 +1,5 @@
 import Foundation
+import Testing
 @testable import KDDownloadManager
 
 /// Testler gerçek listeye, ayarlara, indirme klasörüne ve uygulama klasörüne dokunmasın diye her şey
@@ -61,3 +62,8 @@ enum TestEnvironment {
         return condition()
     }
 }
+
+/// yt-dlp süreci çalıştıran test grupları birbirinin ardından çalışır: biri sahte yt-dlp'yi süreç genelinde
+/// (`KD_YTDLP`) seçerken diğeri gerçeğini kullanıyor; aynı anda çalışınca gerçek yt-dlp yerine sahtesi başlıyordu.
+@Suite(.serialized)
+enum YtDlpProcessSuites {}

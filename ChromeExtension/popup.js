@@ -1,7 +1,8 @@
 import {
-  QUALITIES, accentColor, describe, fetchFormats, isAppRunning, isDownloadable, isVideoPage, sendStream,
-  sendToApp, streamLabel, t,
+  QUALITIES, accentColor, describe, fetchFormats, isAppRunning, isDownloadable, isVideoPage, resolveVideoTitle,
+  sendStream, sendToApp, streamLabel, t,
 } from "./app.js";
+import { streamChoices } from "./hls.js";
 
 const status = document.getElementById("status");
 const statusText = document.getElementById("status-text");
@@ -181,22 +182,68 @@ async function showAnyPage(tab, formatsRequest) {
   });
 }
 
+// Sayfada yakalanan videolar (sayfadaki menüyle aynı düzen): HLS ana listesi tek video, kaliteleri ve
+// birden fazla ses parçası varsa seçimiyle; diğer akışlar türü ve süresiyle.
 async function showStreams(tab) {
   const key = `streams:${tab.id}`;
   const found = (await chrome.storage.session.get(key))[key] ?? [];
-  if (found.length === 0) return;
+  const choices = streamChoices(found).slice(0, 4);
+  if (choices.length === 0) return;
+  const title = await resolveVideoTitle({ tabId: tab.id, tabTitle: tab.title, pageUrl: tab.url });
+  const download = (choice, options) => async () => {
+    const ok = await sendStream(choice.stream, { pageUrl: tab.url, title, ...options });
+    showMessage(ok ? t("sentToApp") : t("appUnreachable"), ok ? "ok" : "error");
+    return ok;
+  };
+  const rows = [];
+  choices.forEach((choice, index) => {
+    if (!choice.qualities.length) {
+      const label = streamLabel(choice.stream);
+      const detail = formatDuration(choice.duration) || label.name;
+      const row = optionRow({ name: label.kind, detail, size: label.size.replace(" · ", "~"), glyph: "stream" },
+        download(choice, {}));
+      row.title = choice.stream.url;
+      rows.push(row);
+      return;
+    }
+    if (choices.length > 1) {
+      const subtitle = [t("videoNumber", String(index + 1)), formatDuration(choice.duration)].filter(Boolean).join(" · ");
+      rows.push(element("p", "subheading", subtitle));
+    }
+    let audio = choice.audio.find((track) => track.default) ?? null;
+    if (choice.audio.length > 1) rows.push(audioChips(choice.audio, audio, (track) => { audio = track; }));
+    for (const quality of choice.qualities) {
+      rows.push(optionRow({ name: `${quality.height}p`, tag: TAGS[quality.quality], size: formatSize(quality.size), glyph: "stream" },
+        () => download(choice, { quality: quality.quality, height: quality.height, audio })()));
+    }
+    rows.push(optionRow({ name: t("qualityAudio"), tag: "MP3", audio: true },
+      () => download(choice, { quality: "audio", audio })()));
+  });
   streams.hidden = false;
-  streamList.replaceChildren(...found.map((stream) => {
-    const label = streamLabel(stream);
-    const row = optionRow({ name: label.kind, detail: label.name, size: label.size.replace(" · ", "~"), glyph: "stream" },
-      async () => {
-        const ok = await sendStream(stream, { pageUrl: tab.url, pageTitle: tab.title });
-        showMessage(ok ? t("sentToApp") : t("appUnreachable"), ok ? "ok" : "error");
-        return ok;
-      });
-    row.title = stream.url;
-    return row;
-  }));
+  streamList.replaceChildren(...rows);
+}
+
+// Ses parçası seçimi (dublaj / orijinal): tek seçimli kapsüller.
+function audioChips(tracks, selected, onSelect) {
+  const row = element("div", "chips");
+  row.setAttribute("role", "radiogroup");
+  row.setAttribute("aria-label", t("audioTrack"));
+  row.append(element("span", "chips-label", t("audioTrack")));
+  const buttons = tracks.map((track) => {
+    const label = track.name || track.language.toUpperCase();
+    const chip = element("button", "chip", label);
+    chip.type = "button";
+    chip.title = label;
+    chip.setAttribute("role", "radio");
+    chip.setAttribute("aria-checked", String(track === selected));
+    chip.addEventListener("click", () => {
+      buttons.forEach((b) => b.setAttribute("aria-checked", String(b === chip)));
+      onSelect(track);
+    });
+    return chip;
+  });
+  row.append(...buttons);
+  return row;
 }
 
 // Videoların üstündeki "İndir" butonu bu sitede açık mı (sayfada "Bu sitede kapat" ile kapatılabiliyor;

@@ -1,5 +1,25 @@
 import Foundation
 
+/// HLS akışında seçilen ses parçası (dublaj, orijinal dil…): listedeki NAME ve LANGUAGE değerleri.
+/// yt-dlp'de önce adıyla, sonra diliyle seçilir (bkz. `YtDlpEngine.formatArguments`).
+struct AudioTrack: Codable, Hashable, Sendable {
+    var name: String
+    var language: String
+
+    init(name: String, language: String) {
+        self.name = name
+        self.language = language
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        name = (try? container.decodeIfPresent(String.self, forKey: .name)) ?? ""
+        language = (try? container.decodeIfPresent(String.self, forKey: .language)) ?? ""
+    }
+
+    var isEmpty: Bool { name.isEmpty && language.isEmpty }
+}
+
 /// Uygulamaya dışarıdan (panel ya da Chrome eklentisi) gelen indirme isteği.
 /// Tarayıcıdan gelenlerde, giriş gerektiren indirmeler için istek bilgileri de bulunur.
 struct DownloadRequest: Decodable, Sendable {
@@ -24,6 +44,10 @@ struct DownloadRequest: Decodable, Sendable {
     var mime: String?
     /// Kullanıcının Chrome'un "Farklı kaydet" penceresinde seçtiği tam yol (klasör + ad); dosya oraya iner.
     var savePath: String?
+    /// HLS ana listesinden seçilen kalitenin tam yüksekliği (örn. 540); `quality` yalnızca en yakın basamak.
+    var height: Int?
+    /// HLS ana listesinden seçilen (ya da varsayılan) ses parçası.
+    var audioTrack: AudioTrack?
 
     init(url: String, filename: String? = nil, referrer: String? = nil, userAgent: String? = nil,
          cookies: String? = nil, quality: VideoQuality? = nil) {
@@ -37,6 +61,7 @@ struct DownloadRequest: Decodable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case url, filename, referrer, userAgent, cookies, quality, cookieJar, video, saveAs, fromBrowserDownload, mime, savePath
+        case height, audioTrack
     }
 
     init(from decoder: Decoder) throws {
@@ -54,5 +79,7 @@ struct DownloadRequest: Decodable, Sendable {
         fromBrowserDownload = try? container.decodeIfPresent(Bool.self, forKey: .fromBrowserDownload)
         mime = try? container.decodeIfPresent(String.self, forKey: .mime)
         savePath = try? container.decodeIfPresent(String.self, forKey: .savePath)
+        height = (try? container.decodeIfPresent(Int.self, forKey: .height)).flatMap { $0 > 0 && $0 <= 8640 ? $0 : nil }
+        audioTrack = (try? container.decodeIfPresent(AudioTrack.self, forKey: .audioTrack)).flatMap { $0.isEmpty ? nil : $0 }
     }
 }

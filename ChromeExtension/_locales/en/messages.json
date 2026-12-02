@@ -125,5 +125,19 @@
   },
   "downloadThisPage": {
     "message": "Download this page"
+  },
+  "videoNumber": {
+    "message": "Video $NUMBER$",
+    "description": "Ana listesi bulunan videoların sırası (sayfada birden fazla varsa)",
+    "placeholders": {
+      "number": {
+        "content": "$1",
+        "example": "2"
+      }
+    }
+  },
+  "audioTrack": {
+    "message": "Audio",
+    "description": "Ses parçası seçimi (dublaj / orijinal dil)"
   }
 }
