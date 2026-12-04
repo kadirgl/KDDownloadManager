@@ -17,7 +17,16 @@
     </div>
   </header>
 
-  <label class="card toggle">
+  <!-- Uygulama hiç görülmediyse (büyük ihtimalle kurulu değil): sistemin paketi. -->
+  <section id="install" class="card install" hidden>
+    <strong id="install-title" data-i18n="installTitle"></strong>
+    <p id="install-body" data-i18n="installBody"></p>
+    <p id="install-warning" class="warn" data-i18n="intelMacNote" hidden></p>
+    <a id="install-download" class="primary" href="https://kddownloadmanager.com/#download" target="_blank" rel="noopener"></a>
+    <button id="install-guide" class="link" type="button" data-i18n="installGuide"></button>
+  </section>
+
+  <label id="intercept-card" class="card toggle">
     <span class="toggle-text">
       <strong data-i18n="interceptTitle"></strong>
       <small data-i18n="interceptNote"></small>

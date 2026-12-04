@@ -132,6 +132,7 @@ globalThis.KDMenu = (() => {
     .subheading { padding: 8px 10px 2px; color: var(--secondary); font-size: 12px; font-weight: 600; }
     .footer { display: flex; align-items: center; justify-content: center; gap: 6px; padding: 8px 10px 6px; color: var(--tertiary); font-size: 11.5px; }
     .footer svg { width: 11px; height: 11px; }
+    .option .go { flex: none; width: 12px; height: 12px; color: var(--secondary); }
   `;
 
   // SF Symbols'e benzeyen küçük ikonlar (24×24, dolu).
@@ -409,6 +410,25 @@ globalThis.KDMenu = (() => {
     return row;
   }
 
+  // Uygulama çalışmıyorken menünün içeriği (arka planın "video-status" cevabına göre): kurulu ama kapalıysa
+  // "açın"; hiç görülmediyse "kurun" ve kurulum sayfasını açan düğme; macOS ve Windows dışı sistemlerde
+  // uygulamanın bu sistem için olmadığı.
+  function appMissing(menu, status) {
+    if (status?.state === "unsupported") return [note(t("unsupportedBody"))];
+    if (status?.state !== "install") return [note(t("appNotRunning"), "error")];
+    const button = element("button", "option selected");
+    button.type = "button";
+    button.setAttribute("role", "menuitem");
+    const mark = element("span", "mark");
+    mark.append(icon("download"));
+    button.append(mark, element("span", "name", t("menuInstallApp")), icon("arrow", "go"));
+    button.addEventListener("click", () => {
+      send({ type: "open-setup" });
+      menu.close();
+    });
+    return [note(t("menuAppMissing")), button];
+  }
+
   function footer() {
     const row = element("div", "footer");
     row.append(icon("arrow"), element("span", "", t("sendsToApp")));
@@ -416,6 +436,6 @@ globalThis.KDMenu = (() => {
   }
 
   return {
-    create, send, note, loading, header, option, qualityRows, chips, footer, element, formatSize, formatDuration, t, TAGS,
+    create, send, note, loading, header, option, qualityRows, chips, footer, appMissing, element, formatSize, formatDuration, t, TAGS,
   };
 })();

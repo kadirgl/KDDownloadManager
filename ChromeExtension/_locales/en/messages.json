@@ -139,5 +139,101 @@
   "audioTrack": {
     "message": "Audio",
     "description": "Ses parçası seçimi (dublaj / orijinal dil)"
+  },
+  "statusNotFound": {
+    "message": "App not found"
+  },
+  "statusUnsupported": {
+    "message": "Not available on this system"
+  },
+  "installTitle": {
+    "message": "Install the KD Download Manager app"
+  },
+  "installBody": {
+    "message": "This extension works together with the free KD Download Manager app. Download and install it, then open it. Already installed? Just open it."
+  },
+  "installMac": {
+    "message": "Download for macOS"
+  },
+  "installWindows": {
+    "message": "Download for Windows"
+  },
+  "installWindowsArm": {
+    "message": "Download for Windows (ARM64)"
+  },
+  "installGuide": {
+    "message": "Setup guide"
+  },
+  "intelMacNote": {
+    "message": "This Mac can’t run it: the app needs a Mac with Apple silicon (M1 or newer) and macOS 14."
+  },
+  "unsupportedTitle": {
+    "message": "Only for macOS and Windows"
+  },
+  "unsupportedBody": {
+    "message": "KD Download Manager is a desktop app for macOS and Windows. It isn’t available for this system, so the extension can’t download anything here."
+  },
+  "menuAppMissing": {
+    "message": "To download, install the free KD Download Manager app. Already installed? Open it."
+  },
+  "menuInstallApp": {
+    "message": "Install the app"
+  },
+  "welcomeDocumentTitle": {
+    "message": "Set up KD Download Manager"
+  },
+  "welcomeTitle": {
+    "message": "One more step"
+  },
+  "welcomeLead": {
+    "message": "The extension hands your downloads to the free KD Download Manager app on your computer. Install the app and you’re ready."
+  },
+  "welcomeChecking": {
+    "message": "Looking for the app…"
+  },
+  "welcomeWaiting": {
+    "message": "Waiting for the app…"
+  },
+  "welcomeStep1": {
+    "message": "Download the app"
+  },
+  "welcomeRequirementMac": {
+    "message": "macOS 14 or later, Apple silicon (M1 or newer)."
+  },
+  "welcomeRequirementWindows": {
+    "message": "Windows 10 (1809) and 11, no admin rights needed."
+  },
+  "welcomeOtherSystems": {
+    "message": "Other systems:"
+  },
+  "welcomeStep2": {
+    "message": "Install it and open it"
+  },
+  "welcomeInstallMac": {
+    "message": "Open the downloaded file and drag KD Download Manager into Applications, then open it from Applications."
+  },
+  "welcomeInstallWindows": {
+    "message": "Run the downloaded Setup file; the app opens when it finishes. If Windows says it “protected your PC”, click More info › Run anyway."
+  },
+  "welcomeStep3": {
+    "message": "Come back here"
+  },
+  "welcomeStep3Detail": {
+    "message": "Leave this page open. It shows “Connected to the app” as soon as the app is running."
+  },
+  "welcomeLearnMore": {
+    "message": "Learn more about KD Download Manager"
+  },
+  "welcomeDoneTitle": {
+    "message": "You’re all set"
+  },
+  "welcomeDoneBody": {
+    "message": "The extension and the app are connected. Downloads you start in the browser now go to KD Download Manager, and videos get a Download button."
+  },
+  "welcomeClose": {
+    "message": "Close this page"
+  },
+  "welcomeSource": {
+    "message": "Source code"
   }
 }

@@ -3,6 +3,7 @@ import {
   sendStream, sendToApp, streamLabel, t,
 } from "./app.js";
 import { choicesForPage, streamChoices } from "./hls.js";
+import { appStatus, downloadFor, downloadLabel, latestDownloads, openWelcome } from "./install.js";
 
 const status = document.getElementById("status");
 const statusText = document.getElementById("status-text");
@@ -299,10 +300,17 @@ async function init() {
 
   const running = await isAppRunning();
   applyAccent(await accentColor());
-  status.dataset.state = running ? "connected" : "offline";
-  statusText.textContent = running ? t("statusConnected") : t("statusOffline");
-  if (!running) {
+  const { state, system } = await appStatus(running);
+  status.dataset.state = state === "install" || state === "unsupported" ? "missing" : state;
+  statusText.textContent = t({
+    connected: "statusConnected", offline: "statusOffline", install: "statusNotFound", unsupported: "statusUnsupported",
+  }[state]);
+  if (state === "offline") {
     showMessage(t("openAppHint"));
+    return;
+  }
+  if (state !== "connected") {
+    showInstall(state, system);
     return;
   }
   if (!page) return;
@@ -311,6 +319,31 @@ async function init() {
   } else {
     showAnyPage(page, formatsRequest);
   }
+}
+
+// Uygulama yok: kurulum kartı (sistemin paketi ve kurulum rehberi) ya da macOS ve Windows dışı sistemlerde
+// uygulamanın bu sistem için olmadığı. Devralma ve "bu sitede" anahtarları uygulama olmadan işe yaramıyor.
+async function showInstall(state, system) {
+  document.body.classList.add("no-app");
+  const card = document.getElementById("install");
+  const link = document.getElementById("install-download");
+  const guide = document.getElementById("install-guide");
+  card.hidden = false;
+  if (state === "unsupported") {
+    document.getElementById("install-title").textContent = t("unsupportedTitle");
+    document.getElementById("install-body").textContent = t("unsupportedBody");
+    link.hidden = true;
+    guide.hidden = true;
+    return;
+  }
+  document.getElementById("install-warning").hidden = !system.intelMac;
+  link.replaceChildren(icon("download"), element("span", "", downloadLabel(system)));
+  guide.addEventListener("click", () => {
+    openWelcome();
+    window.close();
+  });
+  const target = downloadFor(system, await latestDownloads());
+  link.href = target.url;
 }
 
 // Sekmedeki youtube.js'in sayfadan okuduğu kalite listesi; YouTube değilse ya da cevap gelmezse null.

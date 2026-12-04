@@ -1,0 +1,88 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>KD Download Manager</title>
+  <link rel="icon" href="icons/icon32.png">
+  <link rel="stylesheet" href="welcome.css">
+</head>
+<body>
+  <main class="sheet">
+    <header class="brand">
+      <img class="app-icon" src="icons/icon128.png" alt="" width="64" height="64">
+      <div>
+        <h1 data-i18n="welcomeTitle"></h1>
+        <p class="lead" data-i18n="welcomeLead"></p>
+      </div>
+    </header>
+
+    <p id="status" class="status" data-state="checking" role="status" aria-live="polite">
+      <span class="dot"></span>
+      <span id="status-text" data-i18n="welcomeChecking"></span>
+    </p>
+
+    <section id="setup" class="card" hidden>
+      <ol class="steps">
+        <li>
+          <span class="num">1</span>
+          <div class="step">
+            <strong data-i18n="welcomeStep1"></strong>
+            <div class="download-row">
+              <a id="download" class="primary" href="https://kddownloadmanager.com/#download">
+                <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 3a1 1 0 0 1 1 1v9.59l3.3-3.3a1 1 0 1 1 1.4 1.42l-5 5a1 1 0 0 1-1.4 0l-5-5a1 1 0 1 1 1.4-1.42l3.3 3.3V4a1 1 0 0 1 1-1ZM5 19h14a1 1 0 1 1 0 2H5a1 1 0 1 1 0-2Z"/></svg>
+                <span id="download-label"></span>
+              </a>
+              <small id="version" class="version"></small>
+            </div>
+            <p id="requirement" class="detail"></p>
+            <p class="detail others">
+              <span data-i18n="welcomeOtherSystems"></span>
+              <a id="other-mac" href="https://kddownloadmanager.com/#download">macOS</a>
+              <a id="other-win-x64" href="https://kddownloadmanager.com/#download">Windows (x64)</a>
+              <a id="other-win-arm64" href="https://kddownloadmanager.com/#download">Windows (ARM64)</a>
+            </p>
+          </div>
+        </li>
+        <li>
+          <span class="num">2</span>
+          <div class="step">
+            <strong data-i18n="welcomeStep2"></strong>
+            <p id="install-detail" class="detail"></p>
+          </div>
+        </li>
+        <li>
+          <span class="num">3</span>
+          <div class="step">
+            <strong data-i18n="welcomeStep3"></strong>
+            <p class="detail" data-i18n="welcomeStep3Detail"></p>
+          </div>
+        </li>
+      </ol>
+    </section>
+
+    <section id="unsupported" class="card message-card" hidden>
+      <strong data-i18n="unsupportedTitle"></strong>
+      <p class="detail" data-i18n="unsupportedBody"></p>
+      <p class="detail"><a href="https://kddownloadmanager.com" target="_blank" rel="noopener" data-i18n="welcomeLearnMore"></a></p>
+    </section>
+
+    <section id="connected" class="card message-card done" hidden>
+      <span class="check" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="currentColor"><path d="M20.7 6.3a1 1 0 0 1 0 1.4l-10 10a1 1 0 0 1-1.4 0l-5-5a1 1 0 1 1 1.4-1.4l4.3 4.29 9.3-9.3a1 1 0 0 1 1.4 0Z"/></svg>
+      </span>
+      <strong data-i18n="welcomeDoneTitle"></strong>
+      <p class="detail" data-i18n="welcomeDoneBody"></p>
+      <button id="close" class="primary" type="button"><span data-i18n="welcomeClose"></span></button>
+    </section>
+
+    <footer class="foot">
+      <a href="https://kddownloadmanager.com" target="_blank" rel="noopener">kddownloadmanager.com</a>
+      <span aria-hidden="true">·</span>
+      <a href="https://github.com/kadirgl/KDDownloadManager" target="_blank" rel="noopener" data-i18n="welcomeSource"></a>
+    </footer>
+  </main>
+
+  <script type="module" src="welcome.js"></script>
+</body>
+</html>

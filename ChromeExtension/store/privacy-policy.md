@@ -1,6 +1,6 @@
 # KD Download Manager — Privacy Policy / Gizlilik Politikası
 
-*Last updated / Son güncelleme: 25 November 2026*
+*Last updated / Son güncelleme: 4 December 2026*
 
 [English](#english) · [Türkçe](#türkçe)
 
@@ -13,7 +13,9 @@ https://github.com/kadirgl/KDDownloadManager
 ### Summary
 
 The extension exists to hand your downloads over to the KD Download Manager app **on your own computer**. It sends
-data only to that app, at `http://127.0.0.1:47615`, which is not reachable from the network. The developer runs
+data only to that app, at `http://127.0.0.1:47615`, which is not reachable from the network. While the app
+isn't installed, the extension asks GitHub's public API for the app's latest download links; that request
+contains no personal data. The developer runs
 no servers, receives no data, and uses no analytics, advertising or tracking.
 
 ### What the extension handles and why
@@ -27,6 +29,7 @@ no servers, receives no data, and uses no analytics, advertising or tracking.
 | Addresses of video streams the page plays (from network response headers) | While you browse | To offer them for download | Kept in the browser's session storage for that tab only, deleted when the tab navigates or closes |
 | Your settings (take over downloads on/off, sites where the Download button is off) | When you change them | To remember your choices | The browser's local extension storage |
 | Browser name and extension version | Once a minute | So the app can show the extension is connected | The app on your computer |
+| Nothing personal: a request for the latest release's download links | Only while the app isn't installed, when the setup page or the popup offers the app's download | To link to the right installer for your system | GitHub's public API (api.github.com); the result is cached in the browser's local extension storage |
 
 The extension does not read your browsing history, does not record the pages you visit, and does not read cookies
 of sites you are not downloading from. Downloads in incognito windows are left to the browser.
@@ -62,7 +65,9 @@ https://github.com/kadirgl/KDDownloadManager
 ### Özet
 
 Eklentinin amacı indirmelerini **kendi bilgisayarındaki** KD Download Manager uygulamasına devretmektir. Veri
-yalnızca o uygulamaya, ağdan erişilemeyen `http://127.0.0.1:47615` adresine gider. Geliştiricinin sunucusu
+yalnızca o uygulamaya, ağdan erişilemeyen `http://127.0.0.1:47615` adresine gider. Uygulama kurulu değilken
+eklenti uygulamanın son indirme bağlantılarını GitHub'ın herkese açık API'sinden ister; bu istekte kişisel veri
+yoktur. Geliştiricinin sunucusu
 yoktur, hiçbir veri almaz; analitik, reklam ya da izleme kullanılmaz.
 
 ### Eklentinin işlediği veriler ve nedeni
@@ -76,6 +81,7 @@ yoktur, hiçbir veri almaz; analitik, reklam ya da izleme kullanılmaz.
 | Sayfanın oynattığı video akışlarının adresleri (ağ yanıtı başlıklarından) | Gezinirken | İndirmeye sunmak | Tarayıcının oturum deposunda yalnızca o sekme için; sekme başka sayfaya geçince ya da kapanınca silinir |
 | Ayarların (indirmeleri devralma açık/kapalı, İndir butonunun kapalı olduğu siteler) | Değiştirdiğinde | Seçimlerini hatırlamak | Tarayıcının yerel eklenti deposu |
 | Tarayıcı adı ve eklenti sürümü | Dakikada bir | Uygulamanın eklentinin bağlı olduğunu gösterebilmesi | Bilgisayarındaki uygulama |
+| Kişisel veri yok: son sürümün indirme bağlantılarını isteyen bir istek | Yalnızca uygulama kurulu değilken, kurulum sayfası ya da açılır pencere uygulamanın indirmesini sunduğunda | Sistemine uygun kurulum dosyasına bağlantı vermek | GitHub'ın herkese açık API'si (api.github.com); sonuç tarayıcının yerel eklenti deposunda saklanır |
 
 Eklenti gezinme geçmişini okumaz, ziyaret ettiğin sayfaları kaydetmez ve indirme yapmadığın sitelerin çerezlerini
 okumaz. Gizli pencerelerdeki indirmeler tarayıcıya bırakılır.

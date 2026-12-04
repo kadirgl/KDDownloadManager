@@ -20,7 +20,7 @@
   const GAP = 8;
 
   const {
-    create, send, note, loading, header, option, qualityRows, chips, footer, element, formatSize, formatDuration, t, TAGS,
+    create, send, note, loading, header, option, qualityRows, chips, footer, appMissing, element, formatSize, formatDuration, t, TAGS,
   } = globalThis.KDMenu;
 
   // Bu sürelerden sık olmamak üzere butonun yerinin boş olup olmadığına yeniden bakılır.
@@ -189,7 +189,8 @@
     if (!menuOpen()) return;
     if (status?.accent) menu.accent(status.accent);
     if (!status?.running) {
-      menu.panel.replaceChildren(note(t("appNotRunning"), "error"));
+      menu.panel.replaceChildren(...appMissing(menu, status));
+      menu.panel.querySelector(".option")?.focus();
       return;
     }
 

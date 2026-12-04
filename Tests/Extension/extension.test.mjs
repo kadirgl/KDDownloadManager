@@ -37,9 +37,10 @@ test("manifest'te adı geçen her dosya pakette var", () => {
     ...(manifest.web_accessible_resources ?? []).flatMap((entry) => entry.resources),
   ];
   for (const file of files) assert.ok(existsSync(join(root, file)), `eksik: ${file}`);
-  // popup.html'in yüklediği betik ve stil dosyaları da.
-  const popup = read(manifest.action.default_popup);
-  for (const [, file] of popup.matchAll(/(?:src|href)="([^":]+)"/g)) assert.ok(existsSync(join(root, file)), `popup'ta eksik: ${file}`);
+  // popup.html'in ve kurulum sayfasının yüklediği betik, stil ve resim dosyaları da.
+  for (const page of [manifest.action.default_popup, "welcome.html"]) {
+    for (const [, file] of read(page).matchAll(/(?:src|href)="([^":#]+)"/g)) assert.ok(existsSync(join(root, file)), `${page}'de eksik: ${file}`);
+  }
 });
 
 test("diller aynı anahtarlara sahip, hiçbir metin boş değil", () => {

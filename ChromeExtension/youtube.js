@@ -7,7 +7,7 @@
 // YouTube sayfa yenilemeden video değiştirdiği için buton saniyede bir doğru yerde ve doğru videoya
 // bağlı mı diye kontrol edilir.
 (() => {
-  const { create, send, note, loading, header, qualityRows, footer, t } = globalThis.KDMenu;
+  const { create, send, loading, header, qualityRows, footer, appMissing, t } = globalThis.KDMenu;
 
   // Yer başına bir buton: satırda kapsül, Shorts sütununda yuvarlak, oynatıcının içinde kapsül.
   const menus = {};
@@ -184,7 +184,8 @@
     const status = await send({ type: "video-status" });
     if (status?.accent) current.accent(status.accent);
     if (!status?.running) {
-      current.panel.replaceChildren(note(t("appNotRunning"), "error"));
+      current.panel.replaceChildren(...appMissing(current, status));
+      current.panel.querySelector(".option")?.focus();
       return;
     }
     const formats = await formatsRequest;

@@ -34,10 +34,10 @@ What it does
 • Sites that need you to be signed in keep working: the extension passes the site's cookies along with the link to the app.
 
 Requirements
-The extension needs the KD Download Manager app running on the same computer: https://github.com/kadirgl/KDDownloadManager/releases/latest (macOS 14 or later; a Windows version is on the way).
+The extension needs the free KD Download Manager app running on the same computer: https://kddownloadmanager.com (macOS 14 or later on Apple silicon, Windows 10 and 11). If the app isn't installed, the extension shows you the right download for your system.
 
 Privacy
-The extension talks only to the app on your own computer (127.0.0.1). It has no servers, no analytics and no ads, and it never sends anything to the developer or third parties. Privacy policy: https://github.com/kadirgl/KDDownloadManager/blob/main/ChromeExtension/store/privacy-policy.md
+The extension talks only to the app on your own computer (127.0.0.1); until the app is installed it also asks GitHub for the app's download link. It has no servers, no analytics and no ads, and it never sends anything to the developer or third parties. Privacy policy: https://github.com/kadirgl/KDDownloadManager/blob/main/ChromeExtension/store/privacy-policy.md
 
 Works in Chrome and other Chromium-based browsers (Edge, Brave, Arc, Vivaldi, Opera). Available in English and Turkish.
 ```
@@ -62,10 +62,10 @@ Neler yapar
 • Giriş gerektiren siteler de çalışır: eklenti linkle birlikte sitenin çerezlerini uygulamaya iletir.
 
 Gereksinim
-Eklentinin çalışması için KD Download Manager uygulamasının aynı bilgisayarda açık olması gerekir: https://github.com/kadirgl/KDDownloadManager/releases/latest (macOS 14 ve sonrası; Windows sürümü yolda).
+Eklentinin çalışması için ücretsiz KD Download Manager uygulamasının aynı bilgisayarda açık olması gerekir: https://kddownloadmanager.com (Apple Silicon'lu macOS 14 ve sonrası, Windows 10 ve 11). Uygulama kurulu değilse eklenti sisteminize uygun indirmeyi gösterir.
 
 Gizlilik
-Eklenti yalnızca kendi bilgisayarındaki uygulamayla (127.0.0.1) konuşur. Sunucusu, analitiği ve reklamı yoktur; geliştiriciye ya da üçüncü taraflara hiçbir şey göndermez. Gizlilik politikası: https://github.com/kadirgl/KDDownloadManager/blob/main/ChromeExtension/store/privacy-policy.md
+Eklenti yalnızca kendi bilgisayarındaki uygulamayla (127.0.0.1) konuşur; uygulama kurulana kadar uygulamanın indirme bağlantısını GitHub'dan da ister. Sunucusu, analitiği ve reklamı yoktur; geliştiriciye ya da üçüncü taraflara hiçbir şey göndermez. Gizlilik politikası: https://github.com/kadirgl/KDDownloadManager/blob/main/ChromeExtension/store/privacy-policy.md
 
 Chrome ve diğer Chromium tabanlı tarayıcılarda (Edge, Brave, Arc, Vivaldi, Opera) çalışır. Türkçe ve İngilizce.
 ```

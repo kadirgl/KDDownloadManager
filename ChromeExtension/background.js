@@ -3,6 +3,7 @@ import {
   isDownloadable, isVideoPage, resolveVideoTitle, sayHello, sendStream, sendToApp, streamSaveAs, t,
 } from "./app.js";
 import { addStream, choicesForVideo, mightBePlaylist, parsePlaylist, readPlaylist, streamChoices } from "./hls.js";
+import { appStatus, handleInstalled, openWelcome } from "./install.js";
 import { registerTakeover } from "./takeover.js";
 
 const MENU_LINK = "kd-link";
@@ -14,7 +15,7 @@ const HELLO_ALARM = "kd-hello";
 
 const VIDEO_PATTERNS = VIDEO_HOSTS.flatMap((host) => [`*://${host}/*`, `*://*.${host}/*`]);
 
-chrome.runtime.onInstalled.addListener(async () => {
+chrome.runtime.onInstalled.addListener(async (details) => {
   // Varsayılan: Chrome indirmelerini ve magnet linklerini uygulamaya devret.
   const { intercept } = await chrome.storage.local.get("intercept");
   if (intercept === undefined) {
@@ -22,6 +23,8 @@ chrome.runtime.onInstalled.addListener(async () => {
   }
   await createMenus();
   startHeartbeat();
+  // Mağazadan ilk kez kurulduysa ve uygulama yoksa kurulum sayfası (yalnızca bir kez).
+  await handleInstalled(details);
 });
 
 chrome.runtime.onStartup.addListener(startHeartbeat);
@@ -190,7 +193,19 @@ async function imageExtension(src) {
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   const isPage = (url) => /^https?:/i.test(url ?? "");
   const handlers = {
-    "video-status": async () => ({ running: await isAppRunning(), accent: await accentColor() }),
+    // state: "connected", "offline" (kurulu ama kapalı), "install" (uygulama yok) ya da "unsupported" (macOS ve
+    // Windows dışı sistem); sayfadaki menü buna göre "açın" ya da "kurun" der.
+    "video-status": async () => {
+      const running = await isAppRunning();
+      const { state } = await appStatus(running);
+      return { running, state, accent: await accentColor() };
+    },
+    // Sayfadaki menüde "Uygulamayı kur" tıklandı: kurulum sayfası yeni sekmede (içerik betikleri eklenti
+    // sayfasını kendileri açamıyor).
+    "open-setup": async () => {
+      await openWelcome();
+      return true;
+    },
     // yt-dlp bu sayfada video bulabiliyor mu; bulamazsa null.
     "video-formats": async () => (isPage(message.url) ? fetchFormats(message.url) : null),
     "video-download": async () => {

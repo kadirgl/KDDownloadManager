@@ -10,6 +10,20 @@ sayfasını açar (Edge, Brave, Arc, Vivaldi ve Opera da mağazadan kurabiliyor)
 kendisi günceller. Mağaza kimliği uygulamalara yazılana kadar (bkz. [store/REHBER.md](store/REHBER.md)) ve
 mağazayı kullanamayanlar için yedek yol, uygulamayla gelen kopyayı geliştirici modundan yüklemek:
 
+### Uygulaması olmayanlar
+
+Eklentiyi doğrudan mağazadan kuranların bilgisayarında uygulama olmayabilir; eklenti uygulama olmadan bir şey
+indiremez (`install.js`):
+
+- İlk kurulumda (`onInstalled`, `reason: "install"`) uygulamaya ulaşılamazsa **kurulum sayfası** (`welcome.html`)
+  bir kez açılır (`welcomeShown`); güncellemede, yeniden yüklemede ve uygulamayla gelen kopyada açılmaz. Sayfa
+  sistemin paketini sunar (macOS DMG, Windows x64/ARM64 Setup.exe; son sürümün paketleri GitHub'ın API'sinden,
+  sitedeki kuralla), uygulamayı iki saniyede bir yoklar ve açılınca "Uygulamaya bağlı" der.
+- Uygulama hiç cevap vermediyse (`appSeen` yok) açılır pencere "uygulamayı kurun" kartını ve indirme düğmesini,
+  sayfadaki İndir menüsü "Uygulamayı kur" satırını (kurulum sayfasını açar) gösterir. Uygulama bir kez görüldüyse
+  eskisi gibi "uygulamayı açın" denir.
+- macOS ve Windows dışı sistemlerde (Linux, ChromeOS) uygulamanın bu sistem için olmadığı yazılır.
+
 ### Geliştirici modundan (paketlenmemiş)
 
 Uygulamada kurulum ekranında "Geliştirici modundan yükle". Uygulama eklentiyi

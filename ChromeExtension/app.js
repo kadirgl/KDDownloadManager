@@ -56,10 +56,18 @@ export async function isAppRunning() {
     if (/^#[0-9A-F]{6}$/i.test(info.accent ?? "")) {
       await chrome.storage.local.set({ accent: info.accent });
     }
+    await rememberAppSeen();
     return true;
   } catch {
     return false;
   }
+}
+
+// Uygulama bu bilgisayarda en az bir kez cevap verdi: kurulu. Açılır pencere ve sayfadaki menü, uygulama
+// kapalıyken bundan "açın" mı yoksa "kurun" mu diyeceğini anlıyor (install.js).
+async function rememberAppSeen() {
+  const { appSeen } = await chrome.storage.local.get("appSeen");
+  if (appSeen !== true) await chrome.storage.local.set({ appSeen: true });
 }
 
 export async function accentColor() {
@@ -116,6 +124,7 @@ export async function sayHello() {
       body: JSON.stringify({ browser: browserName(), version: chrome.runtime.getManifest().version }),
       signal: AbortSignal.timeout(1500),
     });
+    if (response.ok) await rememberAppSeen();
     const { wantsCookies = [], extensionVersion } = await response.json().catch(() => ({}));
     if (await reloadIfUpdated(extensionVersion)) return;
     for (const site of wantsCookies.filter((s) => VIDEO_HOSTS.includes(s))) {

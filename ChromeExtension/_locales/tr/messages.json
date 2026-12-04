@@ -137,5 +137,101 @@
   },
   "audioTrack": {
     "message": "Ses"
+  },
+  "statusNotFound": {
+    "message": "Uygulama bulunamadı"
+  },
+  "statusUnsupported": {
+    "message": "Bu sistemde kullanılamıyor"
+  },
+  "installTitle": {
+    "message": "KD Download Manager uygulamasını kurun"
+  },
+  "installBody": {
+    "message": "Bu eklenti ücretsiz KD Download Manager uygulamasıyla birlikte çalışır. Uygulamayı indirip kurun ve açın. Zaten kuruluysa açmanız yeterli."
+  },
+  "installMac": {
+    "message": "macOS için indir"
+  },
+  "installWindows": {
+    "message": "Windows için indir"
+  },
+  "installWindowsArm": {
+    "message": "Windows (ARM64) için indir"
+  },
+  "installGuide": {
+    "message": "Kurulum rehberi"
+  },
+  "intelMacNote": {
+    "message": "Bu Mac'te çalışmaz: uygulama Apple Silicon (M1 ve sonrası) bir Mac ve macOS 14 istiyor."
+  },
+  "unsupportedTitle": {
+    "message": "Yalnızca macOS ve Windows için"
+  },
+  "unsupportedBody": {
+    "message": "KD Download Manager, macOS ve Windows için bir masaüstü uygulaması. Bu sistem için sürümü olmadığından eklenti burada bir şey indiremez."
+  },
+  "menuAppMissing": {
+    "message": "İndirmek için ücretsiz KD Download Manager uygulamasını kurun. Zaten kuruluysa açın."
+  },
+  "menuInstallApp": {
+    "message": "Uygulamayı kur"
+  },
+  "welcomeDocumentTitle": {
+    "message": "KD Download Manager kurulumu"
+  },
+  "welcomeTitle": {
+    "message": "Bir adım kaldı"
+  },
+  "welcomeLead": {
+    "message": "Eklenti indirmelerinizi bilgisayarınızdaki ücretsiz KD Download Manager uygulamasına devreder. Uygulamayı kurun, hazırsınız."
+  },
+  "welcomeChecking": {
+    "message": "Uygulama aranıyor…"
+  },
+  "welcomeWaiting": {
+    "message": "Uygulama bekleniyor…"
+  },
+  "welcomeStep1": {
+    "message": "Uygulamayı indirin"
+  },
+  "welcomeRequirementMac": {
+    "message": "macOS 14 veya üstü, Apple Silicon (M1 ve sonrası)."
+  },
+  "welcomeRequirementWindows": {
+    "message": "Windows 10 (1809) ve 11, yönetici izni istemez."
+  },
+  "welcomeOtherSystems": {
+    "message": "Diğer sistemler:"
+  },
+  "welcomeStep2": {
+    "message": "Kurun ve açın"
+  },
+  "welcomeInstallMac": {
+    "message": "İnen dosyayı açın, KD Download Manager'ı Uygulamalar klasörüne sürükleyin ve oradan açın."
+  },
+  "welcomeInstallWindows": {
+    "message": "İnen Setup dosyasını çalıştırın; kurulum bitince uygulama açılır. Windows “bilgisayarınızı korudu” derse Ek bilgi › Yine de çalıştır'a tıklayın."
+  },
+  "welcomeStep3": {
+    "message": "Buraya dönün"
+  },
+  "welcomeStep3Detail": {
+    "message": "Bu sayfayı açık bırakın; uygulama çalışır çalışmaz “Uygulamaya bağlı” yazar."
+  },
+  "welcomeLearnMore": {
+    "message": "KD Download Manager hakkında daha fazlası"
+  },
+  "welcomeDoneTitle": {
+    "message": "Her şey hazır"
+  },
+  "welcomeDoneBody": {
+    "message": "Eklenti ve uygulama bağlandı. Tarayıcıda başlattığınız indirmeler artık KD Download Manager'a gidiyor, videolarda da İndir butonu çıkıyor."
+  },
+  "welcomeClose": {
+    "message": "Bu sayfayı kapat"
+  },
+  "welcomeSource": {
+    "message": "Kaynak kodu"
   }
 }
