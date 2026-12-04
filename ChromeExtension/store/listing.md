@@ -103,7 +103,7 @@ Adds right-click menu items: "Download with KD Download Manager" on links and im
 
 **storage**
 ```
-Stores the extension's own settings (whether to take over downloads, sites where the Download button is turned off, the app's accent color) and, in session storage, the video streams detected in each tab until the tab navigates or closes.
+Stores the extension's own settings (whether to take over downloads, sites where the Download button is turned off, the app's accent color), whether the desktop app has been found and the setup page already shown, a cached copy of the app's download links, and, in session storage, the video streams detected in each tab until the tab navigates or closes.
 ```
 
 **cookies**
@@ -123,7 +123,7 @@ Observes, without blocking or modifying anything, the response headers of media 
 
 **Host permissions (http://*/*, https://*/*, http://127.0.0.1:47615/*)**
 ```
-The extension works on any site the user downloads from: its content scripts add the Download button above videos and catch magnet-link clicks; host access is needed to read the active tab's address for the popup, to read the cookies of a download's site, and to detect media streams with webRequest. http://127.0.0.1:47615 is the desktop app's local endpoint that receives the links.
+The extension works on any site the user downloads from: its content scripts add the Download button above videos and catch magnet-link clicks; host access is needed to read the active tab's address for the popup, to read the cookies of a download's site, and to detect media streams with webRequest. http://127.0.0.1:47615 is the desktop app's local endpoint that receives the links. While the desktop app is not installed, the extension's setup page also requests the latest release's download links from GitHub's public API (api.github.com); this request contains no user data.
 ```
 
 ### Remote code
@@ -152,11 +152,11 @@ The extension works on any site the user downloads from: its content scripts add
 ## 3. Test instructions (İnceleme ekibi için; varsa "Test instructions" sekmesine)
 
 ```
-The extension is a companion to the free, open-source KD Download Manager desktop app and needs it running on the same computer:
-1. Download the app from https://github.com/kadirgl/KDDownloadManager/releases/latest (macOS 14+, Apple Silicon), unzip it, move it to Applications and open it. It appears in the menu bar.
-2. With the app running, the extension's popup shows "Connected to the app". Start any file download in Chrome: it appears in the app and Chrome's copy is cancelled. On a page with a video, open the popup or hover over the video and use the "Download" button to choose a quality.
-3. Without the app, the popup shows "App isn't running" and Chrome downloads continue normally.
-No account or login is needed. The extension only talks to the app at http://127.0.0.1:47615.
+The extension is a companion to the free, open-source KD Download Manager desktop app (macOS 14+ on Apple silicon, Windows 10/11) and needs it running on the same computer.
+1. Without the app: right after installing, the extension opens a setup page with the download for your system and the install steps. The popup shows "Install the KD Download Manager app" with a download button, and the Download button on videos offers "Install the app". On Linux/ChromeOS it explains the app is only for macOS and Windows.
+2. Install the app from that page (or https://kddownloadmanager.com) and open it. The setup page switches to "Connected to the app" within a few seconds.
+3. With the app running, start any file download in Chrome: it appears in the app and Chrome's copy is cancelled. On a page with a video, open the popup or hover over the video and use the "Download" button to choose a quality.
+No account or login is needed. Apart from the GitHub download-link request on the setup page, the extension only talks to the app at http://127.0.0.1:47615.
 ```
 
 ---
