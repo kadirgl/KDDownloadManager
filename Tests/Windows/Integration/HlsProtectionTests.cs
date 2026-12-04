@@ -123,6 +123,60 @@ public class HlsProtectionTests
         Assert.Contains("403", item.Status.Message);
     }
 
+    /// <summary>
+    /// Video and audio in separate playlists (EXT-X-MEDIA); one audio segment is refused for the given number of requests
+    /// (an expired link, a temporary 403). yt-dlp used to fail with "[Errno 2] … -FragN" downloading in parallel and to
+    /// skip the segment silently on the next run (a gap in the audio). Now the download stops and resumes and the
+    /// segment arrives in the end; when it never does, the last attempt skips it and the file still arrives.
+    /// </summary>
+    [WindowsTheory]
+    [InlineData(22)]
+    [InlineData(int.MaxValue)]
+    public async Task ResumesAfterMissingFragment(int refused)
+    {
+        var ffmpeg = Tools.Find("ffmpeg");
+        Assert.NotNull(ffmpeg);
+        var folder = TestEnvironment.Scratch();
+        foreach (var (input, codec, prefix) in new[] {
+            ("testsrc=size=320x180:rate=25", new[] { "-c:v", "libx264", "-g", "25", "-an" }, "v"),
+            ("sine=frequency=440", new[] { "-c:a", "aac" }, "a") })
+        {
+            var info = new ProcessStartInfo(ffmpeg!) { WorkingDirectory = folder, UseShellExecute = false, CreateNoWindow = true };
+            foreach (var a in new[] { "-loglevel", "error", "-y", "-f", "lavfi", "-i", input, "-t", "40" }.Concat(codec)
+                .Concat(["-f", "hls", "-hls_time", "1", "-hls_playlist_type", "vod", "-hls_segment_filename", $"{prefix}%03d.ts", $"{prefix}.m3u8"]))
+                info.ArgumentList.Add(a);
+            using var process = Process.Start(info)!;
+            process.WaitForExit();
+            Assert.Equal(0, process.ExitCode);
+        }
+        const string master = "#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud\",NAME=\"Türkçe\",DEFAULT=YES,AUTOSELECT=YES,URI=\"a.m3u8\"\n"
+            + "#EXT-X-STREAM-INF:BANDWIDTH=500000,RESOLUTION=320x180,CODECS=\"avc1.64000d,mp4a.40.2\",AUDIO=\"aud\"\nv.m3u8\n";
+        using var server = new TestServer();
+        server.Route("/s/master.m3u8", TestServer.Response.Text(master, new() { ["Content-Type"] = "application/vnd.apple.mpegurl" }));
+        var refusals = 0;
+        foreach (var path in Directory.GetFiles(folder).Where(f => f.EndsWith(".m3u8") || f.EndsWith(".ts")))
+        {
+            var name = Path.GetFileName(path);
+            var file = TestServer.Response.File(File.ReadAllBytes(path),
+                new() { ["Content-Type"] = name.EndsWith(".ts") ? "video/mp2t" : "application/vnd.apple.mpegurl" });
+            if (name == "a020.ts")
+                // yt-dlp tries a fragment 11 times (1 + 10 retries).
+                server.Route("/s/" + name, _ => Interlocked.Increment(ref refusals) <= refused ? TestServer.Response.Code(403) : file);
+            else
+                server.Route("/s/" + name, file);
+        }
+        var sleep = YtDlpEngine.FragmentRetrySleep;
+        YtDlpEngine.FragmentRetrySleep = "fragment:0";
+        try
+        {
+            var item = await Download(new DownloadRequest(server.Url("/s/master.m3u8")) { Video = true, SaveAs = $"Kesintili {refused}" });
+            Assert.True(item.IsCompleted, item.Status.Message);
+            if (refused < int.MaxValue) Assert.True(Volatile.Read(ref refusals) > refused, $"the segment was skipped ({refusals} requests)");
+            else Assert.Equal(44, Volatile.Read(ref refusals)); // the first run + 3 resumes, 11 attempts each
+        }
+        finally { YtDlpEngine.FragmentRetrySleep = sleep; }
+    }
+
     [WindowsTheory]
     [InlineData("#EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"k/key.bin\",IV=0x00000000000000000000000000000000")]
     [InlineData("#EXT-X-KEY:METHOD=SAMPLE-AES-CTR,URI=\"data:text/plain;base64,AAAA\",KEYFORMAT=\"urn:uuid:edef8ba9-79d6-4ace-a3c8-27dcd51d21ed\",KEYFORMATVERSIONS=\"1\"")]

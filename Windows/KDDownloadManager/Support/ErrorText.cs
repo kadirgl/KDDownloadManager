@@ -39,6 +39,8 @@ public static partial class ErrorText
         [
             (["No space left", "There is not enough space"], DiskFull(null)),
             (["DRM protected"], L.T("Video DRM ile korunuyor; indirilemez")),
+            // yt-dlp stops with "[Errno 2] … .part-Frag297" when a HLS/DASH fragment cannot be fetched.
+            (["part-Frag", "unable to continue", "write to closed file"], L.T("Videonun bir parçası sunucudan alınamadı; yeniden deneyin, kaldığı yerden sürer")),
             (["Unsupported URL"], L.T("Bu sayfada indirilebilir video bulunamadı")),
             (["Private video"], L.T("Video gizli; yalnızca sahibi izleyebilir")),
             (["members-only", "Join this channel"], L.T("Video yalnızca kanal üyelerine açık")),

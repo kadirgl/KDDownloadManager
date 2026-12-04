@@ -48,6 +48,8 @@ final class YtDlpEngine: DownloadEngine {
     private var finishedParts: [UUID: Set<String>] = [:]
     /// Parçalı indirmesi başarısız olanlar; yt-dlp'nin kendi tek bağlantılı indiricisiyle sürer.
     private var singleConnection: Set<UUID> = []
+    /// Parçası alınamayan akışta kaç kez kaldığı yerden sürdürüldü (bkz. `isMissingFragment`).
+    private var fragmentResumes: [UUID: Int] = [:]
 
     private var maxConcurrent = SettingsKey.defaultMaxConcurrent
     private var globalLimit: Int64?
@@ -102,6 +104,7 @@ final class YtDlpEngine: DownloadEngine {
         items[item.id] = nil
         awaitingCookies.remove(item.id)
         singleConnection.remove(item.id)
+        fragmentResumes[item.id] = nil
         segmentedBytes[item.id] = nil
         expectedParts[item.id] = nil
         finishedParts[item.id] = nil
@@ -268,6 +271,13 @@ final class YtDlpEngine: DownloadEngine {
                         : String(localized: "Site oturum doğrulaması istedi; tarayıcı çerezleri bekleniyor. Eklenti bağlıysa bir dakika içinde yeniden denenecek.")))
                     return
                 }
+                if let error, Self.isMissingFragment(error), fragmentResumes[item.id, default: 0] < Self.maxFragmentResumes {
+                    // Parça alınamadı (süresi dolan bağlantı, geçici 403/429); yt-dlp inen parçaları tutuyor,
+                    // yeniden çalışınca listeyi taze alıp kaldığı yerden sürdürüyor, yine alınamayan parçayı atlıyor.
+                    fragmentResumes[item.id, default: 0] += 1
+                    launch(item)
+                    return
+                }
                 if job.usedSegmented, !singleConnection.contains(item.id) {
                     // Bazı siteler paralel bağlantılara izin vermiyor (403/429); tek bağlantıyla sürdür.
                     singleConnection.insert(item.id)
@@ -284,6 +294,7 @@ final class YtDlpEngine: DownloadEngine {
             item.totalBytes = max(item.totalBytes, item.downloadedBytes)
             item.downloadedBytes = item.totalBytes
             parts[item.id] = nil
+            fragmentResumes[item.id] = nil
             expectedTotal[item.id] = nil
             segmentedBytes[item.id] = nil
             expectedParts[item.id] = nil
@@ -304,6 +315,19 @@ final class YtDlpEngine: DownloadEngine {
 
     /// "Sign in to confirm you’re not a bot", "Sign in to confirm your age" ve benzerleri;
     /// hepsi tarayıcı oturumunun çerezleriyle aşılıyor.
+    static let maxFragmentResumes = 3
+    /// Parça denemeleri arasındaki bekleme (1, 2, 4, 5, 5… sn). Testler kısaltıyor.
+    static var fragmentRetrySleep = "fragment:exp=1:5"
+
+    /// yt-dlp bir HLS/DASH parçasını denemeler bitince alamadı: "fragment 31 not found, unable to continue"
+    /// (--abort-on-unavailable-fragments), paralel indirmede "write to closed file" ya da (bu seçenek olmadan)
+    /// "[Errno 2] No such file or directory: '….part-Frag297'". İnen parçalar duruyor; yeniden çalıştırınca sürüyor.
+    nonisolated static func isMissingFragment(_ message: String) -> Bool {
+        (message.contains("-Frag") && (message.contains("Errno 2") || message.localizedCaseInsensitiveContains("No such file")))
+            || (message.hasPrefix("fragment ") && message.hasSuffix("unable to continue"))
+            || message.contains("write to closed file")
+    }
+
     private static func isBotCheck(_ message: String) -> Bool {
         let lower = message.lowercased()
         return lower.contains("not a bot") || lower.contains("confirm you")
@@ -341,6 +365,13 @@ final class YtDlpEngine: DownloadEngine {
             arguments += ["--cookies", Self.cookieFile(for: item.id).path]
         }
         arguments += segmentedArguments(for: item)
+        // HLS/DASH parçası alınamazsa yt-dlp onu sessizce atlıyordu (videoda boşluk) ya da paralel indirmede "[Errno 2]"
+        // ile düşüyordu. Önce birkaç saniye arayla yeniden denenir; yine alınamazsa indirme durur ve motor kaldığı yerden
+        // sürdürür (liste taze alınır). Son denemede atlamaya izin verilir: küçük bir boşlukla da olsa dosya iner.
+        arguments += ["--retry-sleep", Self.fragmentRetrySleep]
+        if fragmentResumes[item.id, default: 0] < Self.maxFragmentResumes {
+            arguments += ["--abort-on-unavailable-fragments"]
+        }
         if !DownloadSource.isKnownVideoSite(item.url) {
             // Diğer siteler videoyu genelde ancak sayfanın kendisinden gelmiş gibi görünen isteklere veriyor.
             if let referrer = item.referrer { arguments += ["--referer", referrer] }

@@ -38,6 +38,8 @@ enum ErrorText {
         let rules: [(needles: [String], text: String)] = [
             (["No space left"], diskFull(remaining: nil)),
             (["DRM protected"], String(localized: "Video DRM ile korunuyor; indirilemez")),
+            // yt-dlp, alınamayan HLS/DASH parçasında "[Errno 2] … .part-Frag297" ile duruyor.
+            (["part-Frag", "unable to continue", "write to closed file"], String(localized: "Videonun bir parçası sunucudan alınamadı; yeniden deneyin, kaldığı yerden sürer")),
             (["Unsupported URL"], String(localized: "Bu sayfada indirilebilir video bulunamadı")),
             (["Private video"], String(localized: "Video gizli; yalnızca sahibi izleyebilir")),
             (["members-only", "Join this channel"], String(localized: "Video yalnızca kanal üyelerine açık")),

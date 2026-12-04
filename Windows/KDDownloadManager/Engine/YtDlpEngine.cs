@@ -34,6 +34,8 @@ public sealed partial class YtDlpEngine : IDownloadEngine
     readonly Dictionary<Guid, int> expectedParts = new();
     readonly Dictionary<Guid, HashSet<string>> finishedParts = new();
     readonly HashSet<Guid> singleConnection = new();
+    // How many times a stream whose fragment could not be fetched was resumed (see IsMissingFragment).
+    readonly Dictionary<Guid, int> fragmentResumes = new();
 
     int maxConcurrent = Settings.DefaultMaxConcurrent;
     long? globalLimit;
@@ -75,6 +77,7 @@ public sealed partial class YtDlpEngine : IDownloadEngine
         items.Remove(item.Id);
         awaitingCookies.Remove(item.Id);
         singleConnection.Remove(item.Id);
+        fragmentResumes.Remove(item.Id);
         segmentedBytes.Remove(item.Id);
         expectedParts.Remove(item.Id);
         finishedParts.Remove(item.Id);
@@ -220,6 +223,14 @@ public sealed partial class YtDlpEngine : IDownloadEngine
                                 : L.T("Site oturum doğrulaması istedi; tarayıcı çerezleri bekleniyor. Eklenti bağlıysa bir dakika içinde yeniden denenecek.")));
                             return;
                         }
+                        if (error != null && IsMissingFragment(error) && fragmentResumes.GetValueOrDefault(item.Id) < MaxFragmentResumes)
+                        {
+                            // A fragment could not be fetched (expired link, temporary 403/429). yt-dlp keeps the finished
+                            // fragments; run again it re-reads the playlist, resumes, and skips a fragment that still fails.
+                            fragmentResumes[item.Id] = fragmentResumes.GetValueOrDefault(item.Id) + 1;
+                            Launch(item);
+                            return;
+                        }
                         if (job.UsedSegmented && singleConnection.Add(item.Id))
                         {
                             // Some sites refuse parallel connections (403/429); continue with one.
@@ -233,6 +244,7 @@ public sealed partial class YtDlpEngine : IDownloadEngine
                     item.TotalBytes = Math.Max(item.TotalBytes, item.DownloadedBytes);
                     item.DownloadedBytes = item.TotalBytes;
                     parts.Remove(item.Id);
+                    fragmentResumes.Remove(item.Id);
                     expectedTotal.Remove(item.Id);
                     segmentedBytes.Remove(item.Id);
                     expectedParts.Remove(item.Id);
@@ -252,6 +264,18 @@ public sealed partial class YtDlpEngine : IDownloadEngine
     /// </summary>
     public static bool IndicatesDrm(string line) =>
         line.Contains("DRM protected", StringComparison.OrdinalIgnoreCase) || line.Contains("Unsupported features have been detected");
+
+    public const int MaxFragmentResumes = 3;
+    // Wait between fragment attempts (1, 2, 4, 5, 5… s). Tests shorten it.
+    public static string FragmentRetrySleep = "fragment:exp=1:5";
+
+    // yt-dlp could not fetch a HLS/DASH fragment after its retries: "fragment 31 not found, unable to continue"
+    // (--abort-on-unavailable-fragments), "write to closed file" when downloading in parallel, or (without that option)
+    // "[Errno 2] No such file or directory: '….part-Frag297'". The finished fragments stay; running it again resumes.
+    public static bool IsMissingFragment(string message) =>
+        (message.Contains("-Frag") && (message.Contains("Errno 2") || message.Contains("No such file", StringComparison.OrdinalIgnoreCase)))
+        || (message.StartsWith("fragment ") && message.EndsWith("unable to continue"))
+        || message.Contains("write to closed file");
 
     static bool IsBotCheck(string message)
     {
@@ -291,6 +315,11 @@ public sealed partial class YtDlpEngine : IDownloadEngine
             catch { }
         }
         arguments.AddRange(SegmentedArguments(item));
+        // yt-dlp used to skip a HLS/DASH fragment it could not fetch (a gap in the video) or, downloading in parallel, fail
+        // with "[Errno 2]". Retry it a few seconds apart; if it still fails the download stops and the engine resumes it
+        // (with a fresh playlist). The last attempt may skip it: the file arrives, with a small gap at worst.
+        arguments.AddRange(["--retry-sleep", FragmentRetrySleep]);
+        if (fragmentResumes.GetValueOrDefault(item.Id) < MaxFragmentResumes) arguments.Add("--abort-on-unavailable-fragments");
         if (!DownloadSources.IsKnownVideoSite(item.Url))
         {
             if (item.Referrer != null) arguments.AddRange(["--referer", item.Referrer]);

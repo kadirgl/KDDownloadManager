@@ -155,6 +155,17 @@ struct ErrorTextTests {
         #expect(ErrorText.ytDlp(message, exitCode: 1) == text)
     }
 
+    @Test("Alınamayan akış parçası (yt-dlp'nin [Errno 2] … -Frag hatası) tanınır ve anlaşılır gösterilir")
+    func missingFragment() {
+        let error = "ERROR: Unable to download video: [Errno 2] No such file or directory: '/tmp/x.fgroup-Turkish.mp4.part-Frag297'"
+        #expect(YtDlpEngine.isMissingFragment(error))
+        #expect(YtDlpEngine.isMissingFragment("fragment 31 not found, unable to continue"))
+        #expect(YtDlpEngine.isMissingFragment("write to closed file"))
+        #expect(!YtDlpEngine.isMissingFragment("ERROR: [Errno 2] No such file or directory: '/tmp/cookies.txt'"))
+        #expect(!YtDlpEngine.isMissingFragment("ERROR: [generic] x: HTTP Error 403: Forbidden"))
+        #expect(ErrorText.ytDlp(error, exitCode: 1) == "Videonun bir parçası sunucudan alınamadı; yeniden deneyin, kaldığı yerden sürer")
+    }
+
     @Test("yt-dlp'nin DRM uyarıları tanınır; canlı yayın ve sıradan uyarılar DRM sayılmaz")
     func drmWarnings() {
         #expect(YtDlpEngine.indicatesDRM("WARNING: Unsupported features have been detected; extraction will be delegated to ffmpeg"))

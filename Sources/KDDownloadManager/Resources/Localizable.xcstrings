@@ -3252,6 +3252,16 @@
     "Video": {
       "shouldTranslate": false
     },
+    "Video DRM ile korunuyor; indirilemez": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This video is DRM-protected and can't be downloaded"
+          }
+        }
+      }
+    },
     "Video bilgisi alınamadı": {
       "localizations": {
         "en": {
@@ -3298,16 +3308,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "The video is not available in this country"
-          }
-        }
-      }
-    },
-    "Video DRM ile korunuyor; indirilemez": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This video is DRM-protected and can't be downloaded"
           }
         }
       }
@@ -3359,6 +3359,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "The video is for channel members only"
+          }
+        }
+      }
+    },
+    "Videonun bir parçası sunucudan alınamadı; yeniden deneyin, kaldığı yerden sürer": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Part of the video couldn't be fetched from the server; try again and it will resume where it stopped"
           }
         }
       }

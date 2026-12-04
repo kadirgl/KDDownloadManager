@@ -211,6 +211,18 @@ public class FormatTests
     }
 
     [Fact]
+    public void MissingFragment()
+    {
+        const string error = "ERROR: Unable to download video: [Errno 2] No such file or directory: 'C:\\Users\\a\\x.fgroup-Turkish.mp4.part-Frag297'";
+        Assert.True(YtDlpEngine.IsMissingFragment(error));
+        Assert.True(YtDlpEngine.IsMissingFragment("fragment 31 not found, unable to continue"));
+        Assert.True(YtDlpEngine.IsMissingFragment("write to closed file"));
+        Assert.False(YtDlpEngine.IsMissingFragment("ERROR: [Errno 2] No such file or directory: 'C:\\a\\cookies.txt'"));
+        Assert.False(YtDlpEngine.IsMissingFragment("ERROR: [generic] x: HTTP Error 403: Forbidden"));
+        Assert.Equal("Videonun bir parçası sunucudan alınamadı; yeniden deneyin, kaldığı yerden sürer", ErrorText.YtDlp(error, 1));
+    }
+
+    [Fact]
     public void DrmWarnings()
     {
         Assert.True(YtDlpEngine.IndicatesDrm("WARNING: Unsupported features have been detected; extraction will be delegated to ffmpeg"));

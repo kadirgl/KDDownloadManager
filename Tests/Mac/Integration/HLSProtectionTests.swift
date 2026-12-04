@@ -142,6 +142,75 @@ extension YtDlpProcessSuites {
             if case .failed(let message) = item.status { #expect(message.contains("403"), "\(message)") }
         }
 
+        /// Görüntü ve ses ayrı listelerde (EXT-X-MEDIA); ses parçalarından biri ilk iki çalıştırmanın bütün denemelerinde
+        /// reddedilir (süresi dolan bağlantı, geçici 403 gibi). Eskiden yt-dlp paralel indirmede "[Errno 2] … -FragN" ile
+        /// düşüyor, ikinci çalıştırmada parçayı sessizce atlıyordu (seste boşluk). Şimdi indirme durup kaldığı yerden
+        /// sürmeli ve parça sonunda alınmalı.
+        /// Parça hiç gelmezse son denemede atlanır: kullanıcı yine de dosyayı alır (küçük bir boşlukla).
+        @Test("Bir ses parçası bir süre alınamazsa indirme kaldığı yerden sürer; parça atlanmaz", arguments: [22, Int.max])
+        func resumesAfterMissingFragment(refused: Int) async throws {
+            TestEnvironment.prepare()
+            let sleep = YtDlpEngine.fragmentRetrySleep
+            YtDlpEngine.fragmentRetrySleep = "fragment:0"
+            defer { YtDlpEngine.fragmentRetrySleep = sleep }
+            let folder = TestEnvironment.scratch()
+            let ffmpeg = try #require(Executables.find("ffmpeg"))
+            for (input, codec, prefix) in [("testsrc=size=320x180:rate=25", ["-c:v", "libx264", "-g", "25", "-an"], "v"),
+                                           ("sine=frequency=440", ["-c:a", "aac"], "a")] {
+                let process = Process()
+                process.executableURL = ffmpeg
+                process.currentDirectoryURL = folder
+                process.arguments = ["-loglevel", "error", "-y", "-f", "lavfi", "-i", input, "-t", "40"] + codec
+                    + ["-f", "hls", "-hls_time", "1", "-hls_playlist_type", "vod",
+                       "-hls_segment_filename", "\(prefix)%03d.ts", "\(prefix).m3u8"]
+                try process.run()
+                process.waitUntilExit()
+                try #require(process.terminationStatus == 0, "ffmpeg")
+            }
+            let master = """
+            #EXTM3U
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="Türkçe",DEFAULT=YES,AUTOSELECT=YES,URI="a.m3u8"
+            #EXT-X-STREAM-INF:BANDWIDTH=500000,RESOLUTION=320x180,CODECS="avc1.64000d,mp4a.40.2",AUDIO="aud"
+            v.m3u8
+
+            """
+            let server = try await TestHTTPServer()
+            defer { server.stop() }
+            server.route("/s/master.m3u8", .file(Data(master.utf8), headers: ["Content-Type": "application/vnd.apple.mpegurl"]))
+            let refusals = Counter()
+            let files = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+            for name in files where name.hasSuffix(".m3u8") || name.hasSuffix(".ts") {
+                let data = try Data(contentsOf: folder.appendingPathComponent(name))
+                let type = name.hasSuffix(".ts") ? "video/mp2t" : "application/vnd.apple.mpegurl"
+                if name == "a020.ts" {
+                    // yt-dlp bir parçayı 11 kez dener (1 + 10 yeniden deneme); ilk iki çalıştırmanınkiler reddedilir.
+                    server.route("/s/" + name) { _ in
+                        refusals.next() <= refused ? .status(403, "süresi doldu") : .file(data, headers: ["Content-Type": type])
+                    }
+                } else {
+                    server.route("/s/" + name, .file(data, headers: ["Content-Type": type]))
+                }
+            }
+            let item = try await Self.download("""
+            [{"url": "\(server.url("/s/master.m3u8"))", "video": true, "saveAs": "Kesintili \(refused)"}]
+            """)
+            #expect(item.status == .completed, "durum: \(item.status)")
+            if refused < Int.max {
+                // 23. istek parçayı aldı: ses atlanmadı.
+                #expect(refusals.value > refused, "parça atlandı (\(refusals.value) istek)")
+            } else {
+                // İlk çalıştırma + 3 kez sürdürme, her biri 11 deneme.
+                #expect(refusals.value == 44, "\(refusals.value) istek")
+            }
+        }
+
+        final class Counter: @unchecked Sendable {
+            private let lock = NSLock()
+            private var count = 0
+            var value: Int { lock.withLock { count } }
+            func next() -> Int { lock.withLock { count += 1; return count } }
+        }
+
         @Test("DRM'li listeler 'korumalı' diye düşer", arguments: [
             #"#EXT-X-KEY:METHOD=SAMPLE-AES,URI="k/key.bin",IV=0x00000000000000000000000000000000"#,
             #"#EXT-X-KEY:METHOD=SAMPLE-AES-CTR,URI="data:text/plain;base64,AAAA",KEYFORMAT="urn:uuid:edef8ba9-79d6-4ace-a3c8-27dcd51d21ed",KEYFORMATVERSIONS="1""#,

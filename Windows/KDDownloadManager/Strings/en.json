@@ -336,6 +336,7 @@
  "Video indirilemedi (kod %lld)": "Couldn't download the video (code %lld)",
  "Video kullanılamıyor ya da kaldırılmış": "The video is unavailable or was removed",
  "Video yalnızca kanal üyelerine açık": "The video is for channel members only",
+ "Videonun bir parçası sunucudan alınamadı; yeniden deneyin, kaldığı yerden sürer": "Part of the video couldn't be fetched from the server; try again and it will resume where it stopped",
  "Vurgu rengi": "Accent color",
  "Yapıştır": "Paste",
  "Yeni sürüm hazır: %@": "New version ready: %@",
