@@ -377,6 +377,10 @@ async function inspectStream(details, stream, request) {
     if (stream) rememberStream(details.tabId, { ...stream, ...request, url: details.url, time: Date.now() });
     return;
   }
+  // Yalnızca altyazı parçaları olan liste video değil: ana listesi (kılıklı adıyla) henüz yakalanmamış bir videonun
+  // altyazısı. Video olarak sunulursa kullanıcı videoyu değil altyazıyı indiriyordu; ana liste gelince altyazı zaten
+  // onun parçası olarak iner.
+  if (playlist.type === "media" && playlist.subtitles) return;
   const kept = playlist.type === "master" ? playlist : { type: "media", duration: playlist.duration };
   const found = { kind: "hls", ...request, url: details.url, time: Date.now(), playlist: kept };
   rememberStream(details.tabId, playlist.drm ? { ...found, drm: true } : found);
@@ -462,9 +466,28 @@ async function moveStreams(addedTabId, removedTabId) {
 
 const STREAM_FILTER = { urls: ["http://*/*", "https://*/*"], types: ["media", "xmlhttprequest", "other"] };
 
+// Sayfanın service worker'ının yaptığı istekler (bazı oynatıcılar akışı onun üzerinden alıyor) bir sekmeye bağlı
+// gelmiyor (tabId -1). İsteği başlatan köken (initiator) tek bir açık sekmenin kökeniyse akış o sekmeye yazılır.
+const fromWorker = (details) => details.tabId < 0 && /^https?:\/\//.test(details.initiator ?? "");
+
+async function tabForInitiator(initiator) {
+  try {
+    const tabs = (await chrome.tabs.query({})).filter((tab) => {
+      try {
+        return new URL(tab.url).origin === initiator;
+      } catch {
+        return false;
+      }
+    });
+    return tabs.length === 1 ? tabs[0].id : -1;
+  } catch {
+    return -1;
+  }
+}
+
 chrome.webRequest.onSendHeaders.addListener(
   (details) => {
-    if (details.tabId < 0) return;
+    if (details.tabId < 0 && !fromWorker(details)) return;
     const header = (name) => details.requestHeaders?.find((h) => h.name.toLowerCase() === name)?.value ?? "";
     sentHeaders.set(details.requestId, { referer: header("referer"), origin: header("origin") });
     // Yanıtı hiç gelmeyen (iptal edilen) isteklerin kayıtları birikmesin.
@@ -476,22 +499,34 @@ chrome.webRequest.onSendHeaders.addListener(
 
 chrome.webRequest.onHeadersReceived.addListener(
   (details) => {
-    if (details.tabId < 0 || details.statusCode >= 400) {
+    if ((details.tabId < 0 && !fromWorker(details)) || details.statusCode >= 400) {
       sentHeaders.delete(details.requestId);
       return;
     }
     const stream = classifyStream(details.url, details.responseHeaders);
-    const maybe = !stream && mightBePlaylist(details.url, details.responseHeaders);
+    const maybe = !stream && mightBePlaylist(details.url, details.responseHeaders, details.type);
     // Yönlendirmede istek aynı kimlikle sürüyor; başlıklar asıl yanıta kalsın.
     const request = details.statusCode >= 300 && details.statusCode < 400 ? {} : stream || maybe ? requestInfo(details) : null;
     if (!request) {
       sentHeaders.delete(details.requestId);
-    } else if (stream?.kind === "hls" || maybe) {
-      inspectStream(details, stream, request);
-    } else if (stream?.kind === "dash") {
-      inspectManifest(details, stream, request);
-    } else if (stream) {
-      rememberStream(details.tabId, { ...stream, ...request, url: details.url, time: Date.now() });
+      return;
+    }
+    const handle = (found) => {
+      if (stream?.kind === "hls" || maybe) {
+        inspectStream(found, stream, request);
+      } else if (stream?.kind === "dash") {
+        inspectManifest(found, stream, request);
+      } else if (stream) {
+        rememberStream(found.tabId, { ...stream, ...request, url: found.url, time: Date.now() });
+      }
+    };
+    if (details.tabId >= 0) {
+      handle(details);
+    } else {
+      // Service worker'ın isteği: çerçevesi bilinmiyor, liste eklentinin kendisince okunur.
+      tabForInitiator(details.initiator).then((tabId) => {
+        if (tabId >= 0) handle({ ...details, tabId, frameId: 0 });
+      });
     }
   },
   STREAM_FILTER,

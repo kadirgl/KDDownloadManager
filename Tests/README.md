@@ -61,11 +61,13 @@ Tests/
 └── Extension/                    node --test
     ├── extension.test.mjs        manifest, paket dosyaları, dil dosyaları, video siteleri, akış yakalama
     ├── hls.test.mjs              HLS listesini içerikten tanıma (".txt"), ana liste + alt listeleri tek video yapma,
-    │                             kaliteler, ses parçaları, sayfa başlığından video adı, DRM'li anahtarlar (yerel sunucuyla)
+    │                             kaliteler, ses parçaları, sayfa başlığından video adı, DRM'li anahtarlar, kılıklı
+    │                             liste adları ("master.png"), yalnızca altyazı parçalı listeler (yerel sunucuyla)
     ├── feeds.test.mjs            başsız Chrome: X/Reddit/Instagram düzenlerinde buton üzerine gelinen videoyu sunar
     ├── frames.test.mjs           başsız Chrome: başka siteden gömülen oynatıcının (iframe) butonu ve menüsü üst sayfada
     └── real-extension.test.mjs   gerçek eklenti başsız Chrome'da (sahte uygulamayla): akış tarayıcının Referer/Origin'iyle
-                                  yakalanır, menüden seçilen kalite uygulamaya gider, DRM'li listede "DRM" der
+                                  yakalanır, menüden seçilen kalite uygulamaya gider, DRM'li listede "DRM" der; resim
+                                  kılığındaki liste ve parçalar, yalnızca altyazı bulunan sayfa, service worker'lı sayfa
 ```
 
 ## Güvenlik

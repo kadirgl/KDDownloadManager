@@ -103,6 +103,9 @@ test("sayfada yakalanan akışların sınıflandırılması", () => {
     { kind: "file", size: 9000000, extension: "mp4" });
   // Parçalar, küçük dosyalar, YouTube'un kendi akışı ve http olmayanlar sayılmaz.
   assert.equal(app.classifyStream("https://cdn.x/seg-1.ts"), null);
+  // MPEG-TS ve parça türleri, adı ne olursa olsun akışın parçası (tek dosya olarak listelenmez).
+  assert.equal(app.classifyStream("https://cdn.x/seg-1.mp4", h({ "Content-Type": "video/mp2t", "Content-Length": String(3 * 1048576) })), null);
+  assert.equal(app.classifyStream("https://cdn.x/c/7", h({ "Content-Type": "video/iso.segment", "Content-Length": String(3 * 1048576) })), null);
   assert.equal(app.classifyStream("https://cdn.x/a.mp4", h({ "Content-Length": "1000" })), null);
   assert.equal(app.classifyStream("https://r1.googlevideo.com/videoplayback"), null);
   assert.equal(app.classifyStream("blob:https://x/1"), null);

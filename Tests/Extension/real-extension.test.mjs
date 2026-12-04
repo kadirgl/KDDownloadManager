@@ -5,7 +5,10 @@
 //   - akış, tarayıcının gönderdiği Referer ve Origin'le saklanır (webRequest + extraHeaders),
 //   - buton ve menü iframe'in değil üst sayfanın içinde açılır, kaliteler listeden gelir,
 //   - seçilen kalite uygulamaya referrer, origin, yükseklik ve üst sayfanın başlığından adla gider,
-//   - DRM'li anahtar gösteren listede menü indirme yerine "DRM" der.
+//   - DRM'li anahtar gösteren listede menü indirme yerine "DRM" der,
+//   - liste resim kılığında ("master.png", image/png), parçaları ".jpg" ya da ".mp4" adlı MPEG-TS, altyazı listesi
+//     sıradan ".m3u8" olduğunda: video bulunur, altyazı ayrı "video" olarak sunulmaz,
+//   - yalnızca altyazı listesi yakalanmışsa menü altyazıyı değil "videoyu oynatın" notunu gösterir.
 // Chrome yoksa ya da başka makinedeki Chrome kullanılıyorsa (KD_TEST_CDP; eklenti yükleme yalnızca yerel boruyla)
 // atlanır.
 import { test, before, after } from "node:test";
@@ -41,6 +44,30 @@ let cdp;
 const media = (key = "") => `#EXTM3U\n#EXT-X-TARGETDURATION:6\n${key}\n#EXTINF:6,\nseg0.jpg\n#EXTINF:6,\nseg1\n#EXT-X-ENDLIST\n`;
 const MASTER = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=640x360\nv360.txt\n#EXT-X-STREAM-INF:BANDWIDTH=2400000,RESOLUTION=1280x720\nv720.txt\n";
 const FAIRPLAY = '#EXT-X-KEY:METHOD=SAMPLE-AES,URI="skd://x",KEYFORMAT="com.apple.streamingkeydelivery"';
+// Kılıklı oynatıcı: ana liste "master.png", kalite listeleri ".png", parçalar ".jpg"; altyazı ".m3u8" + ".vtt".
+const DISGUISED_MASTER = `#EXTM3U
+#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="Türkçe",LANGUAGE="tr",URI="subs.m3u8"
+#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=640x360,SUBTITLES="subs"
+v360.png
+#EXT-X-STREAM-INF:BANDWIDTH=2400000,RESOLUTION=1280x720,SUBTITLES="subs"
+v720.png
+`;
+const SUBTITLES = "#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXTINF:6,\nsub0.vtt\n#EXTINF:6,\nsub1.vtt\n#EXT-X-ENDLIST\n";
+const DISGUISED = {
+  "master.png": ["image/png", DISGUISED_MASTER],
+  "v360.png": ["image/png", media().replace("seg1", "seg1.jpg")],
+  "subs.m3u8": ["application/vnd.apple.mpegurl", SUBTITLES],
+  // Parçalar: resim adıyla ve türüyle MPEG-TS baytları; ".mp4" adlı ama türü video/mp2t olan parçalar.
+  "seg0.jpg": ["image/jpeg", Buffer.alloc(300 * 1024, 0x47)],
+  "seg1.jpg": ["image/jpeg", Buffer.alloc(300 * 1024, 0x47)],
+  "frag0.mp4": ["video/mp2t", Buffer.alloc(1200 * 1024, 0x47)],
+  "frag1.mp4": ["video/mp2t", Buffer.alloc(1200 * 1024, 0x47)],
+};
+// Oynatıcıların sırası: önce altyazı (bazıları onu önce yüklüyor), sonra ana liste, kalite listesi ve parçalar.
+const PLAYERS = {
+  disguised: ["subs.m3u8", "master.png", "v360.png", "seg0.jpg", "seg1.jpg", "frag0.mp4", "frag1.mp4"],
+  subs: ["subs.m3u8"],
+};
 
 function listen(server) {
   return new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve(server.address().port)));
@@ -77,8 +104,48 @@ before(async () => {
     const drm = url.pathname.endsWith("-drm");
     if (url.pathname.startsWith("/watch")) {
       return html(`<!doctype html><title>Konferans Kaydı - Örnek Site</title><meta property="og:title" content="Konferans Kaydı 2026">
-        <body style="margin:0;padding:120px 0 0 100px"><iframe src="http://localhost:${port}/embed${drm ? "-drm" : ""}"
+        <body style="margin:0;padding:120px 0 0 100px"><iframe src="http://localhost:${port}/embed${url.pathname.slice("/watch".length)}"
         style="width:480px;height:270px;border:0"></iframe><div style="height:900px"></div>`);
+    }
+    // Akışı service worker'ı üzerinden alan sayfa (webRequest'te sekmesiz, tabId -1).
+    if (url.pathname === "/sw-page") {
+      return html(`<!doctype html><title>Servis Çalışanlı Sayfa</title><body style="margin:0">
+        <video style="display:block;width:480px;height:270px;background:#222"></video>
+        <script>(async () => {
+          await navigator.serviceWorker.register("/sw.js");
+          await navigator.serviceWorker.ready;
+          if (!navigator.serviceWorker.controller) await new Promise((r) => navigator.serviceWorker.addEventListener("controllerchange", r, { once: true }));
+          await fetch("/sw-cdn/master.png").then((r) => r.text());
+        })();</script>`);
+    }
+    if (url.pathname === "/sw.js") {
+      response.writeHead(200, { "content-type": "text/javascript" });
+      return response.end(`self.addEventListener("install", () => self.skipWaiting());
+        self.addEventListener("activate", (e) => e.waitUntil(self.clients.claim()));
+        self.addEventListener("fetch", (e) => { if (e.request.url.includes("/sw-cdn/")) e.respondWith(fetch(e.request)); });`);
+    }
+    if (url.pathname === "/sw-cdn/master.png") {
+      response.writeHead(200, { "content-type": "image/png" });
+      return response.end(DISGUISED_MASTER);
+    }
+    const player = PLAYERS[url.pathname.slice("/embed-".length)];
+    if (player) {
+      return html(`<!doctype html><title>Player</title><body style="margin:0">
+        <video style="display:block;width:480px;height:270px;background:#222"></video>
+        <script>(async () => {
+          for (const name of ${JSON.stringify(player)}) await fetch("http://127.0.0.1:${port}/cdn-x/" + name).then((r) => r.arrayBuffer());
+        })();</script>`);
+    }
+    if (url.pathname.startsWith("/cdn-x/")) {
+      const name = url.pathname.slice("/cdn-x/".length);
+      seen.push({ path: url.pathname, referer: request.headers.referer, origin: request.headers.origin });
+      if (request.headers.origin !== `http://localhost:${port}` || !DISGUISED[name]) {
+        response.writeHead(request.headers.origin ? 404 : 403);
+        return response.end();
+      }
+      const [type, body] = DISGUISED[name];
+      response.writeHead(200, { "content-type": type, "content-length": Buffer.byteLength(body), "access-control-allow-origin": `http://localhost:${port}` });
+      return response.end(body);
     }
     if (url.pathname.startsWith("/embed")) {
       const dir = drm ? "cdn-drm" : "cdn";
@@ -235,4 +302,35 @@ test("DRM'li anahtar gösteren listede menü indirme sunmaz, DRM der", { skip },
   assert.equal(streams.find((s) => s.url.endsWith("/cdn-drm/master.txt"))?.drm, true);
   assert.ok(texts.some((text) => text.includes("DRM")), `menü: ${texts.join(" | ")}`);
   assert.ok(!texts.includes("360p"), "kalite satırı yok");
+});
+
+test("kılıklı liste (master.png, image/png) ve .jpg/.mp4 adlı parçalar: video bulunur, altyazı ayrı video değil", { skip }, async () => {
+  const { texts } = await openMenu("/watch-disguised");
+  const streams = await storedStreams();
+  assert.deepEqual(streams.map((s) => s.url), [`http://127.0.0.1:${port}/cdn-x/master.png`],
+    "yalnızca ana liste: altyazı listesi, kalite listesi ve parçalar ayrı video değil");
+  assert.equal(streams[0].origin, `http://localhost:${port}`);
+  assert.ok(texts.includes("720p") && texts.includes("360p"), `kaliteler: ${texts.join(" | ")}`);
+  assert.ok(!texts.some((text) => /subs\.m3u8|vtt/i.test(text)), `menü: ${texts.join(" | ")}`);
+});
+
+test("yalnızca altyazı listesi yakalanmışsa menü altyazıyı sunmaz, videoyu oynatmayı söyler", { skip }, async () => {
+  const { texts } = await openMenu("/watch-subs");
+  assert.ok(seen.some((r) => r.path === "/cdn-x/subs.m3u8"), "oynatıcı altyazıyı istedi");
+  assert.deepEqual(await storedStreams(), [], "altyazı listesi video olarak saklanmadı");
+  // Uygulama (sahte) yt-dlp'yle de bulamıyor: not "videoyu birkaç saniye oynatın".
+  await sleep(1500);
+  const after = (await menuNodes()).filter(({ node }) => node.nodeType === 3).map(({ node }) => node.nodeValue.trim()).filter(Boolean);
+  assert.ok(after.some((text) => /Play it for a few seconds|birkaç saniye oynatıp/.test(text)), `menü: ${after.join(" | ")} (önce: ${texts.join(" | ")})`);
+});
+
+test("sayfanın service worker'ının aldığı liste (sekmesiz istek) o sayfanın sekmesine yazılır", { skip }, async () => {
+  await cdp("Page.navigate", { url: `http://127.0.0.1:${port}/sw-page` }, sessionId);
+  let streams = [];
+  for (let i = 0; i < 20 && !streams.length; i++) {
+    await sleep(250);
+    streams = await storedStreams();
+  }
+  assert.deepEqual(streams.map((s) => s.url), [`http://127.0.0.1:${port}/sw-cdn/master.png`]);
+  assert.equal(streams[0].playlist.type, "master");
 });

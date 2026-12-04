@@ -333,3 +333,81 @@ test("akışın tarayıcıdan yakalanan Referer/Origin'i ve çerçevesi menüye 
     documentUrl: "https://player.test/embed/42", captured: true,
   });
 });
+
+// --- Yalnızca altyazının bulunduğu sayfalar ---------------------------------------------------------------
+// Bazı oynatıcılar listeyi resim ya da sayfa kılığında alıyor ("master.png", türü "image/png"), parçaları da ".jpg"
+// adıyla; altyazı listesi ise sıradan ".m3u8". Eskiden yalnızca altyazı listesi yakalanıyor ve "video" diye
+// sunuluyordu.
+const typed = (type) => [{ name: "Content-Type", value: type }];
+
+test("kılıklı liste adları yalnızca oynatıcının XHR/fetch isteğinde okunur", () => {
+  const xhr = "xmlhttprequest";
+  assert.ok(hls.mightBePlaylist("https://cdn.x/v/master.png", typed("image/png"), xhr));
+  assert.ok(hls.mightBePlaylist("https://cdn.x/v/index.html", typed("text/html; charset=utf-8"), xhr));
+  assert.ok(hls.mightBePlaylist("https://cdn.x/v/list.css", typed("text/css"), xhr));
+  assert.ok(hls.mightBePlaylist("https://cdn.x/v/playlist", typed("image/jpeg"), xhr), "uzantısız, resim türünde");
+  assert.ok(hls.mightBePlaylist("https://cdn.x/v/x.bin", typed("application/octet-stream"), xhr));
+  // Sayfanın kendi resimleri, stilleri, betikleri (<img>, <link>, <script>) okunmaz.
+  assert.ok(!hls.mightBePlaylist("https://cdn.x/logo.png", typed("image/png"), "image"));
+  assert.ok(!hls.mightBePlaylist("https://cdn.x/site.css", typed("text/css"), "stylesheet"));
+  assert.ok(!hls.mightBePlaylist("https://cdn.x/v/master.png", typed("image/png")));
+  // JSON API'leri ve büyük yanıtlar XHR'da da okunmaz.
+  assert.ok(!hls.mightBePlaylist("https://cdn.x/api/list", typed("application/json"), xhr));
+  assert.ok(!hls.mightBePlaylist("https://cdn.x/v/seg.jpg", [...typed("image/jpeg"), { name: "Content-Length", value: String(5 * 1048576) }], xhr));
+  // Video türleri liste değil (parça).
+  assert.ok(!hls.mightBePlaylist("https://cdn.x/v/seg.jpg", typed("video/mp2t"), xhr));
+});
+
+test("parçalarının hepsi altyazı olan medya listesi 'altyazı' diye işaretlenir; video listesi işaretlenmez", () => {
+  const url = "https://cdn.x/v/subs.m3u8";
+  assert.equal(hls.parsePlaylist(media(4, "vtt"), url).subtitles, true);
+  assert.equal(hls.parsePlaylist(media(4, "webvtt"), url).subtitles, true);
+  assert.equal(hls.parsePlaylist(media(2, "srt?token=1"), url).subtitles, true, "uzantı sorgudan önce");
+  assert.equal(hls.parsePlaylist(media(4, "srt").replaceAll("seg_", "https://subs.y/seg_"), url).subtitles, true);
+  assert.equal(hls.parsePlaylist(media(4, "jpg"), url).subtitles, undefined);
+  assert.equal(hls.parsePlaylist(media(4, "ts"), url).subtitles, undefined);
+  // Karışık (video ve altyazı parçaları) liste video sayılır.
+  const mixed = media(2, "ts") + "\n" + media(1, "vtt");
+  assert.equal(hls.parsePlaylist(mixed, url).subtitles, undefined);
+  assert.equal(hls.parsePlaylist("#EXTM3U\n#EXT-X-ENDLIST\n", url).subtitles, undefined, "boş liste");
+});
+
+test("liste okunurken yalnızca başına bakılır: kılıklı büyük bir video parçası baştan kesilir", async () => {
+  let sent = 0;
+  let cancelled = false;
+  const big = new ReadableStream({
+    pull(controller) {
+      if (sent > 50 * 1048576) return controller.close();
+      sent += 65536;
+      controller.enqueue(new Uint8Array(65536).fill(0x47));
+    },
+    cancel() {
+      cancelled = true;
+    },
+  });
+  const fetcher = async () => new Response(big, { headers: { "Content-Type": "image/jpeg" } });
+  assert.equal(await hls.readPlaylist("https://cdn.x/v/seg.jpg", { fetcher }), null);
+  assert.ok(cancelled, "akış kesildi");
+  assert.ok(sent < 1048576, `yalnızca baş okundu (${sent} bayt)`);
+
+  // Parça parça gelen gerçek liste (ilk parça 64 bayttan kısa) eksiksiz okunur.
+  const text = media(30, "jpg");
+  const pieces = [text.slice(0, 10), text.slice(10, 100), text.slice(100)];
+  const chunked = new ReadableStream({
+    pull(controller) {
+      const next = pieces.shift();
+      if (next === undefined) controller.close();
+      else controller.enqueue(new TextEncoder().encode(next));
+    },
+  });
+  assert.equal(await hls.readPlaylist("https://cdn.x/v/master.png", { fetcher: async () => new Response(chunked) }), text);
+});
+
+test("sınır aşılınca önce eski tek dosyalar düşer; yakalanan liste parçaların arasında kaybolmaz", () => {
+  const master = { kind: "hls", url: "https://c/master.png", playlist: hls.parsePlaylist(MASTER, "https://c/master.png") };
+  let list = hls.addStream([], master, 15);
+  for (let i = 0; i < 40; i++) list = hls.addStream(list, { kind: "file", url: `https://c/frag${i}.mp4`, extension: "mp4" }, 15);
+  assert.equal(list.length, 15);
+  assert.ok(list.some((s) => s.url === "https://c/master.png"), "ana liste kaldı");
+  assert.equal(list[0].url, "https://c/frag39.mp4");
+});

@@ -15,10 +15,21 @@ const MAYBE_TYPES = new Set([
 ]);
 export const MAX_PLAYLIST_BYTES = 2 * 1024 * 1024;
 
+// Bazı siteler listeyi resim, stil ya da sayfa kılığında sunuyor ("master.png", "index.css", türü "image/png" ya da
+// "text/html"). Sayfa bunları <img> ya da <link> ile değil oynatıcının XHR/fetch isteğiyle aldığında (webRequest'te
+// "xmlhttprequest") liste olabilirler; içeriklerinin ilk baytlarına bakılır (readPlaylist yalnızca başını okur, liste
+// değilse bırakır). JSON API'leri sayılmaz: her API çağrısını yeniden istemek gereksiz yük olurdu.
+const DISGUISE_EXTENSIONS = new Set([
+  "png", "jpg", "jpeg", "gif", "webp", "avif", "bmp", "ico", "svg", "css", "js", "html", "htm", "xml", "woff", "woff2", "ttf",
+  "dat", "bin", "data",
+]);
+const DISGUISE_TYPES = /^(?:image\/[\w.+-]+|text\/(?:html|css|javascript|xml)|application\/(?:javascript|x-javascript|xml)|font\/[\w.+-]+)$/;
+
 const header = (headers, name) => headers.find((h) => h.name.toLowerCase() === name)?.value ?? "";
 
 // Bir ağ yanıtı içeriğine bakılması gereken bir HLS listesi olabilir mi (uzantısı ya da türü belli olmayanlar).
-export function mightBePlaylist(url, headers = []) {
+// `requestType`: webRequest'in istek türü; "xmlhttprequest" ise (oynatıcının XHR/fetch'i) kılıklı adlar da sayılır.
+export function mightBePlaylist(url, headers = [], requestType = "") {
   let parsed;
   try {
     parsed = new URL(url);
@@ -26,13 +37,16 @@ export function mightBePlaylist(url, headers = []) {
     return false;
   }
   if (!/^https?:$/.test(parsed.protocol)) return false;
+  const length = Number(header(headers, "content-length"));
+  if (length > MAX_PLAYLIST_BYTES) return false;
   const file = parsed.pathname.split("/").pop() ?? "";
   const extension = file.includes(".") ? file.split(".").pop().toLowerCase() : "";
-  if (!MAYBE_EXTENSIONS.has(extension)) return false;
   const type = header(headers, "content-type").split(";")[0].trim().toLowerCase();
-  if (!MAYBE_TYPES.has(type)) return false;
-  const length = Number(header(headers, "content-length"));
-  return !(length > MAX_PLAYLIST_BYTES);
+  if (MAYBE_EXTENSIONS.has(extension) && MAYBE_TYPES.has(type)) return true;
+  if (requestType !== "xmlhttprequest") return false;
+  const extensionOk = MAYBE_EXTENSIONS.has(extension) || DISGUISE_EXTENSIONS.has(extension);
+  const typeOk = MAYBE_TYPES.has(type) || DISGUISE_TYPES.test(type);
+  return extensionOk && typeOk;
 }
 
 // Metin bir HLS listesi mi (başında BOM ya da boşluk olabilir).
@@ -74,7 +88,20 @@ export function isProtectedManifest(text) {
   return typeof text === "string" && /<(?:\w+:)?ContentProtection\b/.test(text);
 }
 
+// Altyazı parçalarının uzantıları: parçalarının hepsi böyle olan medya listesi video değil, altyazı listesi.
+const SUBTITLE_EXTENSIONS = new Set(["vtt", "webvtt", "srt", "ttml", "dfxp", "ass", "ssa", "sub"]);
+
+function extensionOf(uri, baseUrl) {
+  try {
+    const file = new URL(uri, baseUrl).pathname.split("/").pop() ?? "";
+    return file.includes(".") ? file.split(".").pop().toLowerCase() : "";
+  } catch {
+    return "";
+  }
+}
+
 // Liste içeriği → ana liste ya da medya listesi; HLS değilse null. `drm`: liste DRM'li bir anahtar gösteriyor.
+// Medya listesinde `subtitles`: parçalarının hepsi altyazı (.vtt, .srt…); böyle bir liste video olarak sunulmaz.
 //   master: { type: "master", variants: [{ url, bandwidth, width, height, codecs, audio }],
 //             audio: [{ url, group, name, language, default }], subtitles: [{ url, name, language }], drm }
 //   media:  { type: "media", duration, segments, drm }
@@ -88,6 +115,8 @@ export function parsePlaylist(text, baseUrl) {
   let segments = 0;
   let pending = null;
   let drm = false;
+  let subtitleSegments = 0;
+  let afterInf = false;
   for (const line of lines) {
     const key = line.match(/^#EXT-X-(?:SESSION-)?KEY:(.*)$/);
     if (key) {
@@ -106,6 +135,10 @@ export function parsePlaylist(text, baseUrl) {
     } else if (line.startsWith("#EXTINF:")) {
       duration += Number.parseFloat(line.slice("#EXTINF:".length)) || 0;
       segments++;
+      afterInf = true;
+    } else if (!line.startsWith("#") && afterInf) {
+      if (SUBTITLE_EXTENSIONS.has(extensionOf(line, baseUrl))) subtitleSegments++;
+      afterInf = false;
     } else if (!line.startsWith("#") && pending) {
       const url = resolve(line, baseUrl);
       const [width, height] = (pending.RESOLUTION ?? "").split("x").map(Number);
@@ -123,7 +156,8 @@ export function parsePlaylist(text, baseUrl) {
     }
   }
   if (variants.length) return { type: "master", variants, audio, subtitles, drm };
-  return { type: "media", duration: Math.round(duration), segments, drm };
+  const media = { type: "media", duration: Math.round(duration), segments, drm };
+  return segments > 0 && subtitleSegments === segments ? { ...media, subtitles: true } : media;
 }
 
 // Ana listenin gösterdiği bütün alt listeler (kaliteler, ses, altyazı).
@@ -188,15 +222,59 @@ export function addStream(streams, stream, limit = 15) {
     if (!isDrm(added) && known.some(isDrm)) added = { ...added, drm: true };
     list = list.filter((s) => !children.has(s.url));
   }
-  return [added, ...list].slice(0, limit);
+  return trim([added, ...list], limit);
+}
+
+// Sınır aşılınca önce en eski tek dosyalar düşer, listeler (HLS/DASH) kalır: oynatıcının XHR'la aldığı ".mp4"
+// adlı parçalar da tek dosya gibi görünüyor ve çoğalınca asıl listeyi dışarı itiyordu.
+function trim(list, limit) {
+  const result = [...list];
+  for (let i = result.length - 1; result.length > limit && i >= 0; i--) {
+    if (result[i].kind === "file") result.splice(i, 1);
+  }
+  return result.slice(0, limit);
+}
+
+// Yanıtın gövdesi HLS listesiyse metni, değilse null. Önce yalnızca başı okunur: liste değilse (kılıklı bir video
+// parçası, gerçek bir resim) indirme orada kesilir; listeyse en fazla MAX_PLAYLIST_BYTES.
+export async function playlistBody(response) {
+  if (!response.ok || Number(response.headers.get("content-length")) > MAX_PLAYLIST_BYTES || !response.body) return null;
+  const reader = response.body.getReader();
+  const chunks = [];
+  let size = 0;
+  let checked = false;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+      size += value.byteLength;
+      if (!checked && size >= 64) {
+        checked = true;
+        if (!isPlaylistText(new TextDecoder().decode(concat(chunks, size).subarray(0, 64)))) return null;
+      }
+      if (size > MAX_PLAYLIST_BYTES) return null;
+    }
+  } finally {
+    reader.cancel().catch(() => {});
+  }
+  const text = new TextDecoder().decode(concat(chunks, size));
+  return isPlaylistText(text) ? text : null;
+}
+
+function concat(chunks, size) {
+  const all = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    all.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return all;
 }
 
 // Bir adresin içeriğini okur; HLS listesiyse metni, değilse (ya da çok büyükse, okunamazsa) null.
 export async function readPlaylist(url, { fetcher = fetch, timeout = 5000, init = {} } = {}) {
-  const response = await fetcher(url, { credentials: "include", signal: AbortSignal.timeout(timeout), ...init });
-  if (!response.ok || Number(response.headers.get("content-length")) > MAX_PLAYLIST_BYTES) return null;
-  const text = await response.text();
-  return isPlaylistText(text) ? text : null;
+  return playlistBody(await fetcher(url, { credentials: "include", signal: AbortSignal.timeout(timeout), ...init }));
 }
 
 // Uygulamanın tanıdığı kalite basamakları; formats.js ve VideoFormats ile aynı kural (yüksekliğin %90'ı).

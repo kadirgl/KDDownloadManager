@@ -243,11 +243,30 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     // Oynatıcının yaptığı gibi bu sayfanın kökeninden (referrer ve Origin'le) istenir; yalnızca HLS listesi döner.
     // Oynatıcılar (hls.js gibi) listeyi çoğu zaman çerezsiz ister ve CDN'ler de çerezsiz CORS izni veriyor; çerezli
     // istek orada CORS'a takılıyor. Önce oynatıcının varsayılanı, olmazsa çerezlerle denenir.
+    // Kılıklı adlı bir video parçası da olabilir: önce yalnızca başı okunur, liste değilse indirme kesilir.
+    const MAX = 2 * 1024 * 1024;
+    const isList = (text) => /^\uFEFF?\s*#EXTM3U/.test(text.slice(0, 64));
     const read = async (credentials) => {
       const response = await fetch(message.url, { credentials, signal: AbortSignal.timeout(5000) });
-      if (!response.ok || Number(response.headers.get("content-length")) > 2 * 1024 * 1024) return null;
-      const text = await response.text();
-      return /^\uFEFF?\s*#EXTM3U/.test(text.slice(0, 64)) ? text : null;
+      if (!response.ok || Number(response.headers.get("content-length")) > MAX || !response.body) return null;
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let text = "";
+      let size = 0;
+      try {
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          size += value.byteLength;
+          text += decoder.decode(value, { stream: true });
+          if (text.length >= 64 && !isList(text)) return null;
+          if (size > MAX) return null;
+        }
+      } finally {
+        reader.cancel().catch(() => {});
+      }
+      text += decoder.decode();
+      return isList(text) ? text : null;
     };
     read("same-origin")
       .catch(() => null)

@@ -242,6 +242,8 @@ export function classifyStream(url, headers = []) {
   if (path.endsWith(".mpd") || type === "application/dash+xml") {
     return { kind: "dash" };
   }
+  // MPEG-TS ve parça türleri hep bir akışın parçası; tek başına video değil.
+  if (/^video\/(?:mp2t|iso\.segment)$/.test(type)) return null;
   if (type.startsWith("video/") || /\.(mp4|webm|m4v|mov|mkv)$/.test(path)) {
     // Parça parça (Range) istenen dosyada toplam boyut Content-Range'te: "bytes 0-1/12345678".
     const total = Number(header("content-range").split("/")[1]) || Number(header("content-length")) || 0;
