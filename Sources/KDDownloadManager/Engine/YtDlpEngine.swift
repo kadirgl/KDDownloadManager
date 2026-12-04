@@ -272,9 +272,14 @@ final class YtDlpEngine: DownloadEngine {
                     return
                 }
                 if let error, Self.isMissingFragment(error), fragmentResumes[item.id, default: 0] < Self.maxFragmentResumes {
-                    // Parça alınamadı (süresi dolan bağlantı, geçici 403/429); yt-dlp inen parçaları tutuyor,
-                    // yeniden çalışınca listeyi taze alıp kaldığı yerden sürdürüyor, yine alınamayan parçayı atlıyor.
+                    // Parça alınamadı (süresi dolan bağlantı, geçici 403/429); yeniden çalışınca liste taze alınır. Yarım kalan
+                    // parçanın kaldığı yer güvenilmez olduğu için o parça (görüntü ya da ses) baştan iner (discardFragmentState).
                     fragmentResumes[item.id, default: 0] += 1
+                    Self.discardFragmentState(in: Self.temporaryFolder(for: item.id))
+                    if fragmentResumes[item.id, default: 0] >= Self.maxFragmentResumes {
+                        // Son denemede parça atlanabilir; paralel indirmede atlama da "[Errno 2]" ile düşüyor, tek bağlantıyla iner.
+                        singleConnection.insert(item.id)
+                    }
                     launch(item)
                     return
                 }
@@ -320,8 +325,8 @@ final class YtDlpEngine: DownloadEngine {
     static var fragmentRetrySleep = "fragment:exp=1:5"
 
     /// yt-dlp bir HLS/DASH parçasını denemeler bitince alamadı: "fragment 31 not found, unable to continue"
-    /// (--abort-on-unavailable-fragments), paralel indirmede "write to closed file" ya da (bu seçenek olmadan)
-    /// "[Errno 2] No such file or directory: '….part-Frag297'". İnen parçalar duruyor; yeniden çalıştırınca sürüyor.
+    /// (--abort-on-unavailable-fragments); paralel indirmede "write to closed file" ya da
+    /// "[Errno 2] No such file or directory: '….part-Frag297'". Tamamlanan görüntü/ses ve inen parçalar duruyor.
     nonisolated static func isMissingFragment(_ message: String) -> Bool {
         (message.contains("-Frag") && (message.contains("Errno 2") || message.localizedCaseInsensitiveContains("No such file")))
             || (message.hasPrefix("fragment ") && message.hasSuffix("unable to continue"))
@@ -393,9 +398,9 @@ final class YtDlpEngine: DownloadEngine {
     /// (HLS/DASH) yt-dlp'nin kendi paralel parça indirmesi kullanılır. aria2c, uygulama kapanırsa
     /// (çökse bile) kendiliğinden durur.
     private func segmentedArguments(for item: DownloadItem) -> [String] {
-        let connections = SettingsKey.connectionCount
+        let connections = singleConnection.contains(item.id) ? 1 : SettingsKey.connectionCount
         var arguments = ["--concurrent-fragments", String(connections)]
-        guard connections > 1, !singleConnection.contains(item.id), Executables.find("aria2c") != nil else {
+        guard connections > 1, Executables.find("aria2c") != nil else {
             return arguments
         }
         let pid = ProcessInfo.processInfo.processIdentifier
@@ -590,6 +595,21 @@ final class YtDlpEngine: DownloadEngine {
         }
         #endif
         return caches.appendingPathComponent("KDDownloadManager/yt-dlp/\(id.uuidString)", isDirectory: true)
+    }
+
+    /// Yarım kalan HLS/DASH indirmesinin "kaldığı yer" kaydını (.ytdl) ve birleştirilmiş kısmını (.part) siler.
+    /// yt-dlp paralel parça indirmesinde .ytdl'deki parça numarasını iş parçacıkları arasındaki yarışla ileri yazabiliyor;
+    /// "[Errno 2] … part-FragN" ya da "write to closed file" ile düşünce .part'a son parça hiç yazılmamış da olabiliyor.
+    /// Kaldığı yerden sürdürünce aradaki parçalar atlanıyor, dosya "tamamlandı" görünse de görüntü/seste saniyelerce
+    /// boşluk kalıyordu. Silinince o parça baştan iner; inip birleştirilmemiş parçalar (.part-FragN) diskten kullanılır,
+    /// tamamlanmış görüntü/ses dosyası korunur.
+    nonisolated static func discardFragmentState(in folder: URL) {
+        let manager = FileManager.default
+        guard let names = try? manager.contentsOfDirectory(atPath: folder.path) else { return }
+        for name in names where name.hasSuffix(".ytdl") {
+            try? manager.removeItem(at: folder.appendingPathComponent(name))
+            try? manager.removeItem(at: folder.appendingPathComponent(String(name.dropLast(".ytdl".count)) + ".part"))
+        }
     }
 
     /// Listede olmayan indirmelerin geçici klasörleri: uygulama zorla kapanınca (çökme, yeniden

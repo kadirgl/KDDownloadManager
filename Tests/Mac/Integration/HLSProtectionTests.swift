@@ -77,6 +77,21 @@ extension YtDlpProcessSuites {
             return item
         }
 
+        /// Dosyadaki ses parçasının süresi (sn); ffprobe yoksa nil.
+        private static func audioDuration(_ file: URL) throws -> Double? {
+            let ffmpeg = try #require(Executables.find("ffmpeg"))
+            let probe = Process()
+            probe.executableURL = ffmpeg.deletingLastPathComponent().appendingPathComponent("ffprobe")
+            guard FileManager.default.isExecutableFile(atPath: probe.executableURL!.path) else { return nil }
+            probe.arguments = ["-v", "error", "-select_streams", "a", "-show_entries", "stream=duration", "-of", "csv=p=0", file.path]
+            let out = Pipe()
+            probe.standardOutput = out
+            try probe.run()
+            let text = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            probe.waitUntilExit()
+            return Double(text.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+
         /// Dosya ffmpeg'le baştan sona hatasız çözülüyor ve ~6 saniye (şifre doğru çözülmeseydi bozuk olurdu).
         private static func decodedDuration(_ file: URL) throws -> Double? {
             let ffmpeg = try #require(Executables.find("ffmpeg"))
@@ -198,9 +213,16 @@ extension YtDlpProcessSuites {
             if refused < Int.max {
                 // 23. istek parçayı aldı: ses atlanmadı.
                 #expect(refusals.value > refused, "parça atlandı (\(refusals.value) istek)")
+                // Paralel indirmede yt-dlp kaldığı yeri yanlış kaydedebiliyor; sürdürünce aradaki saniyeler atlanmamalı.
+                let file = try #require(item.destination)
+                let audio = try #require(try Self.audioDuration(file), "ses süresi okunamadı")
+                #expect(audio > 39.5, "ses \(audio) sn (40 olmalı)")
             } else {
-                // İlk çalıştırma + 3 kez sürdürme, her biri 11 deneme.
+                // İlk çalıştırma + 3 kez sürdürme, her biri 11 deneme; sonuncusu parçayı atlayıp bitirir (yalnızca o 1 sn eksik).
                 #expect(refusals.value == 44, "\(refusals.value) istek")
+                let file = try #require(item.destination)
+                let audio = try #require(try Self.audioDuration(file), "ses süresi okunamadı")
+                #expect(audio > 38.5, "ses \(audio) sn (39 olmalı)")
             }
         }
 

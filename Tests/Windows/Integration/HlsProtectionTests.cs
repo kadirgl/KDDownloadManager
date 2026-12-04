@@ -78,6 +78,19 @@ public class HlsProtectionTests
         return item;
     }
 
+    /// <summary>Length of the file's audio stream in seconds (ffprobe next to ffmpeg).</summary>
+    static double AudioDuration(string file)
+    {
+        var ffprobe = Tools.Find("ffprobe") ?? Path.Combine(Path.GetDirectoryName(Tools.Find("ffmpeg")!)!, "ffprobe.exe");
+        var info = new ProcessStartInfo(ffprobe) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true };
+        foreach (var a in (string[])["-v", "error", "-select_streams", "a", "-show_entries", "stream=duration", "-of", "csv=p=0", file])
+            info.ArgumentList.Add(a);
+        using var process = Process.Start(info)!;
+        var output = process.StandardOutput.ReadToEnd();
+        process.WaitForExit();
+        return double.Parse(output.Trim(), System.Globalization.CultureInfo.InvariantCulture);
+    }
+
     /// <summary>ffmpeg decodes the whole file without errors (a wrongly decrypted file would not).</summary>
     static bool DecodesCleanly(string file)
     {
@@ -171,8 +184,18 @@ public class HlsProtectionTests
         {
             var item = await Download(new DownloadRequest(server.Url("/s/master.m3u8")) { Video = true, SaveAs = $"Kesintili {refused}" });
             Assert.True(item.IsCompleted, item.Status.Message);
-            if (refused < int.MaxValue) Assert.True(Volatile.Read(ref refusals) > refused, $"the segment was skipped ({refusals} requests)");
-            else Assert.Equal(44, Volatile.Read(ref refusals)); // the first run + 3 resumes, 11 attempts each
+            // In parallel downloads yt-dlp can record the wrong resume point; resuming must not drop seconds of audio.
+            var audio = AudioDuration(item.Destination!);
+            if (refused < int.MaxValue)
+            {
+                Assert.True(Volatile.Read(ref refusals) > refused, $"the segment was skipped ({refusals} requests)");
+                Assert.True(audio > 39.5, $"audio {audio} s (should be 40)");
+            }
+            else
+            {
+                Assert.Equal(44, Volatile.Read(ref refusals)); // the first run + 3 resumes, 11 attempts each
+                Assert.True(audio > 38.5, $"audio {audio} s (should be 39: only the skipped segment)");
+            }
         }
         finally { YtDlpEngine.FragmentRetrySleep = sleep; }
     }

@@ -225,9 +225,12 @@ public sealed partial class YtDlpEngine : IDownloadEngine
                         }
                         if (error != null && IsMissingFragment(error) && fragmentResumes.GetValueOrDefault(item.Id) < MaxFragmentResumes)
                         {
-                            // A fragment could not be fetched (expired link, temporary 403/429). yt-dlp keeps the finished
-                            // fragments; run again it re-reads the playlist, resumes, and skips a fragment that still fails.
+                            // A fragment could not be fetched (expired link, temporary 403/429); run again, yt-dlp re-reads the
+                            // playlist. Where the unfinished track stopped can't be trusted, so it starts over (DiscardFragmentState).
                             fragmentResumes[item.Id] = fragmentResumes.GetValueOrDefault(item.Id) + 1;
+                            DiscardFragmentState(TemporaryFolder(item.Id));
+                            // The last attempt may skip the fragment; in parallel even skipping fails with "[Errno 2]", so one connection.
+                            if (fragmentResumes[item.Id] >= MaxFragmentResumes) singleConnection.Add(item.Id);
                             Launch(item);
                             return;
                         }
@@ -270,8 +273,8 @@ public sealed partial class YtDlpEngine : IDownloadEngine
     public static string FragmentRetrySleep = "fragment:exp=1:5";
 
     // yt-dlp could not fetch a HLS/DASH fragment after its retries: "fragment 31 not found, unable to continue"
-    // (--abort-on-unavailable-fragments), "write to closed file" when downloading in parallel, or (without that option)
-    // "[Errno 2] No such file or directory: '….part-Frag297'". The finished fragments stay; running it again resumes.
+    // (--abort-on-unavailable-fragments); in parallel "write to closed file" or
+    // "[Errno 2] No such file or directory: '….part-Frag297'". The finished video/audio and fetched fragments stay.
     public static bool IsMissingFragment(string message) =>
         (message.Contains("-Frag") && (message.Contains("Errno 2") || message.Contains("No such file", StringComparison.OrdinalIgnoreCase)))
         || (message.StartsWith("fragment ") && message.EndsWith("unable to continue"))
@@ -336,9 +339,9 @@ public sealed partial class YtDlpEngine : IDownloadEngine
 
     List<string> SegmentedArguments(DownloadItem item)
     {
-        var connections = Settings.ConnectionCount;
+        var connections = singleConnection.Contains(item.Id) ? 1 : Settings.ConnectionCount;
         var arguments = new List<string> { "--concurrent-fragments", connections.ToString() };
-        if (connections <= 1 || singleConnection.Contains(item.Id) || Tools.Find("aria2c") is not { } aria2) return arguments;
+        if (connections <= 1 || Tools.Find("aria2c") is not { } aria2) return arguments;
         arguments.AddRange([
             "--downloader", aria2,
             "--downloader-args",
@@ -527,6 +530,21 @@ public sealed partial class YtDlpEngine : IDownloadEngine
             // quit can leave it behind).
             if (keep.Contains(id)) try { File.Delete(Path.Combine(folder, "cookies.txt")); } catch { }
             else try { Directory.Delete(folder, true); } catch { }
+        }
+    }
+
+    /// <summary>Deletes the resume record (.ytdl) and the joined part (.part) of an unfinished HLS/DASH track.
+    /// In parallel fragment downloads yt-dlp's threads race on the fragment number written to .ytdl (it can run ahead),
+    /// and after "[Errno 2] … part-FragN" / "write to closed file" the last fragment may be missing from .part. Resuming
+    /// then skipped fragments: the file looked "completed" but had seconds of video/audio missing. With these gone the
+    /// track starts over; fetched but unjoined fragments (.part-FragN) are reused from disk, a finished track is kept.</summary>
+    public static void DiscardFragmentState(string folder)
+    {
+        if (!Directory.Exists(folder)) return;
+        foreach (var record in Directory.GetFiles(folder, "*.ytdl"))
+        {
+            try { File.Delete(record); } catch { }
+            try { File.Delete(record[..^".ytdl".Length] + ".part"); } catch { }
         }
     }
 
