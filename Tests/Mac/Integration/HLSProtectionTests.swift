@@ -77,19 +77,23 @@ extension YtDlpProcessSuites {
             return item
         }
 
-        /// Dosyadaki ses parçasının süresi (sn); ffprobe yoksa nil.
+        /// Dosyadaki sesin gerçek süresi (sn): AAC paket sayısı × 1024 örnek / örnekleme hızı. Akıştaki süre bilgisi
+        /// zaman damgalarından geliyor; atlanan parçalar orada boşluk olarak kalıp süreyi kısaltmıyor. ffprobe yoksa nil.
         private static func audioDuration(_ file: URL) throws -> Double? {
             let ffmpeg = try #require(Executables.find("ffmpeg"))
             let probe = Process()
             probe.executableURL = ffmpeg.deletingLastPathComponent().appendingPathComponent("ffprobe")
             guard FileManager.default.isExecutableFile(atPath: probe.executableURL!.path) else { return nil }
-            probe.arguments = ["-v", "error", "-select_streams", "a", "-show_entries", "stream=duration", "-of", "csv=p=0", file.path]
+            probe.arguments = ["-v", "error", "-select_streams", "a", "-count_packets",
+                               "-show_entries", "stream=sample_rate,nb_read_packets", "-of", "csv=p=0", file.path]
             let out = Pipe()
             probe.standardOutput = out
             try probe.run()
             let text = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
             probe.waitUntilExit()
-            return Double(text.trimmingCharacters(in: .whitespacesAndNewlines))
+            let values = text.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: ",").compactMap { Double($0) }
+            guard values.count == 2, values[0] > 0 else { return nil }
+            return values[1] * 1024 / values[0]
         }
 
         /// Dosya ffmpeg'le baştan sona hatasız çözülüyor ve ~6 saniye (şifre doğru çözülmeseydi bozuk olurdu).
@@ -162,12 +166,12 @@ extension YtDlpProcessSuites {
         /// düşüyor, ikinci çalıştırmada parçayı sessizce atlıyordu (seste boşluk). Şimdi indirme durup kaldığı yerden
         /// sürmeli ve parça sonunda alınmalı.
         /// Parça hiç gelmezse son denemede atlanır: kullanıcı yine de dosyayı alır (küçük bir boşlukla).
-        @Test("Bir ses parçası bir süre alınamazsa indirme kaldığı yerden sürer; parça atlanmaz", arguments: [22, Int.max])
-        func resumesAfterMissingFragment(refused: Int) async throws {
-            TestEnvironment.prepare()
-            let sleep = YtDlpEngine.fragmentRetrySleep
-            YtDlpEngine.fragmentRetrySleep = "fragment:0"
-            defer { YtDlpEngine.fragmentRetrySleep = sleep }
+        /// Ayrı görüntü ve ses listeli 40 saniyelik HLS (1 sn'lik parçalar: v000–v039.ts, a000–a039.ts), /s/master.m3u8
+        /// adresinde. `override` bir parça için başka bir yanıt verebilir (nil: dosyanın kendisi).
+        private static func serveSplitStream(
+            on server: TestHTTPServer,
+            override: (_ name: String, _ data: Data, _ type: String) -> TestHTTPServer.Handler?
+        ) throws {
             let folder = TestEnvironment.scratch()
             let ffmpeg = try #require(Executables.find("ffmpeg"))
             for (input, codec, prefix) in [("testsrc=size=320x180:rate=25", ["-c:v", "libx264", "-g", "25", "-an"], "v"),
@@ -189,22 +193,28 @@ extension YtDlpProcessSuites {
             v.m3u8
 
             """
-            let server = try await TestHTTPServer()
-            defer { server.stop() }
             server.route("/s/master.m3u8", .file(Data(master.utf8), headers: ["Content-Type": "application/vnd.apple.mpegurl"]))
-            let refusals = Counter()
-            let files = try FileManager.default.contentsOfDirectory(atPath: folder.path)
-            for name in files where name.hasSuffix(".m3u8") || name.hasSuffix(".ts") {
+            for name in try FileManager.default.contentsOfDirectory(atPath: folder.path)
+            where name.hasSuffix(".m3u8") || name.hasSuffix(".ts") {
                 let data = try Data(contentsOf: folder.appendingPathComponent(name))
                 let type = name.hasSuffix(".ts") ? "video/mp2t" : "application/vnd.apple.mpegurl"
-                if name == "a020.ts" {
-                    // yt-dlp bir parçayı 11 kez dener (1 + 10 yeniden deneme); ilk iki çalıştırmanınkiler reddedilir.
-                    server.route("/s/" + name) { _ in
-                        refusals.next() <= refused ? .status(403, "süresi doldu") : .file(data, headers: ["Content-Type": type])
-                    }
-                } else {
-                    server.route("/s/" + name, .file(data, headers: ["Content-Type": type]))
-                }
+                server.route("/s/" + name, override(name, data, type) ?? { _ in .file(data, headers: ["Content-Type": type]) })
+            }
+        }
+
+        @Test("Bir ses parçası bir süre alınamazsa indirme kaldığı yerden sürer; parça atlanmaz", arguments: [22, Int.max])
+        func resumesAfterMissingFragment(refused: Int) async throws {
+            TestEnvironment.prepare()
+            let sleep = YtDlpEngine.fragmentRetrySleep
+            YtDlpEngine.fragmentRetrySleep = "fragment:0"
+            defer { YtDlpEngine.fragmentRetrySleep = sleep }
+            let server = try await TestHTTPServer()
+            defer { server.stop() }
+            let refusals = Counter()
+            try Self.serveSplitStream(on: server) { name, data, type in
+                guard name == "a020.ts" else { return nil }
+                // yt-dlp bir parçayı 11 kez dener (1 + 10 yeniden deneme); ilk iki çalıştırmanınkiler reddedilir.
+                return { _ in refusals.next() <= refused ? .status(403, "süresi doldu") : .file(data, headers: ["Content-Type": type]) }
             }
             let item = try await Self.download("""
             [{"url": "\(server.url("/s/master.m3u8"))", "video": true, "saveAs": "Kesintili \(refused)"}]
@@ -224,6 +234,57 @@ extension YtDlpProcessSuites {
                 let audio = try #require(try Self.audioDuration(file), "ses süresi okunamadı")
                 #expect(audio > 38.5, "ses \(audio) sn (39 olmalı)")
             }
+        }
+
+        /// yt-dlp'nin "kaldığı yer" kaydı (.ytdl) paralel indirmede .part ile tutarsız kalabiliyor: parça numarası iş
+        /// parçacıkları arasındaki yarışla ileri yazılıyor ya da durdurma veri yazıldıktan sonra, kayıt güncellenmeden
+        /// geliyor. Kayıt elle bozulur (ileri: 31–36 atlanırdı; geri: 26–30 iki kez eklenirdi); sürdürülen indirme yine
+        /// de tam 40 saniye olmalı.
+        @Test("Duraklatıp sürdürünce ses atlanmaz ya da tekrarlanmaz (kaldığı yer kaydı yanlış olsa bile)", arguments: [36, 25])
+        func pauseResumeIgnoresWrongResumeRecord(recordedIndex: Int) async throws {
+            TestEnvironment.prepare()
+            let sleep = YtDlpEngine.fragmentRetrySleep
+            YtDlpEngine.fragmentRetrySleep = "fragment:2"
+            defer { YtDlpEngine.fragmentRetrySleep = sleep }
+            let server = try await TestHTTPServer()
+            defer { server.stop() }
+            let refusals = Counter()
+            let held = Counter()
+            try Self.serveSplitStream(on: server) { name, data, type in
+                guard name == "a030.ts" else { return nil }
+                // 31. ses parçası duraklatılana kadar gelmiyor: .part'ta 1–30 var, sonrakiler parça dosyalarında.
+                return { _ in
+                    guard held.value > 0 else { _ = refusals.next(); return .status(403, "bekle") }
+                    return .file(data, headers: ["Content-Type": type])
+                }
+            }
+            let requests = try JSONDecoder().decode([DownloadRequest].self, from: Data("""
+            [{"url": "\(server.url("/s/master.m3u8"))", "video": true, "saveAs": "Duraklatılan \(recordedIndex)"}]
+            """.utf8))
+            let store = DownloadStore(engine: YtDlpEngine())
+            store.add(requests)
+            let item = try #require(store.items.first)
+            #expect(await TestEnvironment.wait(timeout: 60) { refusals.value > 0 }, "ses parçası istenmedi")
+            try await Task.sleep(for: .seconds(1))
+            store.togglePause(item)
+            #expect(item.status == .paused)
+            try await Task.sleep(for: .seconds(1.5))
+
+            let temporary = TestEnvironment.root.appendingPathComponent("Support/Caches/KDDownloadManager/yt-dlp/\(item.id.uuidString)")
+            let record = try #require(try FileManager.default.contentsOfDirectory(atPath: temporary.path)
+                .first { $0.hasSuffix(".ytdl") }, "kaldığı yer kaydı yok")
+            let url = temporary.appendingPathComponent(record)
+            var json = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+            json["downloader"] = ["current_fragment": ["index": recordedIndex]]
+            try JSONSerialization.data(withJSONObject: json).write(to: url)
+
+            _ = held.next()
+            store.togglePause(item)
+            _ = await TestEnvironment.wait(timeout: 120) { item.status == .completed || item.isFailed }
+            #expect(item.status == .completed, "durum: \(item.status)")
+            let file = try #require(item.destination)
+            let audio = try #require(try Self.audioDuration(file), "ses süresi okunamadı")
+            #expect(abs(audio - 40) < 0.5, "ses \(audio) sn (40 olmalı)")
         }
 
         final class Counter: @unchecked Sendable {

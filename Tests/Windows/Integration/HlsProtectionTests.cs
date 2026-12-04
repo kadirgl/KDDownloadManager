@@ -78,17 +78,96 @@ public class HlsProtectionTests
         return item;
     }
 
-    /// <summary>Length of the file's audio stream in seconds (ffprobe next to ffmpeg).</summary>
+    /// <summary>A 40-second HLS stream with separate video and audio playlists (1-second segments v000–v039.ts,
+    /// a000–a039.ts) at /s/master.m3u8. <paramref name="handler"/> may answer for a segment (null: the file itself).</summary>
+    static void ServeSplitStream(TestServer server, Func<string, TestServer.Response, Func<TestServer.Request, TestServer.Response>?> handler)
+    {
+        var ffmpeg = Tools.Find("ffmpeg");
+        Assert.NotNull(ffmpeg);
+        var folder = TestEnvironment.Scratch();
+        foreach (var (input, codec, prefix) in new[] {
+            ("testsrc=size=320x180:rate=25", new[] { "-c:v", "libx264", "-g", "25", "-an" }, "v"),
+            ("sine=frequency=440", new[] { "-c:a", "aac" }, "a") })
+        {
+            var info = new ProcessStartInfo(ffmpeg!) { WorkingDirectory = folder, UseShellExecute = false, CreateNoWindow = true };
+            foreach (var a in new[] { "-loglevel", "error", "-y", "-f", "lavfi", "-i", input, "-t", "40" }.Concat(codec)
+                .Concat(["-f", "hls", "-hls_time", "1", "-hls_playlist_type", "vod", "-hls_segment_filename", $"{prefix}%03d.ts", $"{prefix}.m3u8"]))
+                info.ArgumentList.Add(a);
+            using var process = Process.Start(info)!;
+            process.WaitForExit();
+            Assert.Equal(0, process.ExitCode);
+        }
+        const string master = "#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud\",NAME=\"Türkçe\",DEFAULT=YES,AUTOSELECT=YES,URI=\"a.m3u8\"\n"
+            + "#EXT-X-STREAM-INF:BANDWIDTH=500000,RESOLUTION=320x180,CODECS=\"avc1.64000d,mp4a.40.2\",AUDIO=\"aud\"\nv.m3u8\n";
+        server.Route("/s/master.m3u8", TestServer.Response.Text(master, new() { ["Content-Type"] = "application/vnd.apple.mpegurl" }));
+        foreach (var path in Directory.GetFiles(folder).Where(f => f.EndsWith(".m3u8") || f.EndsWith(".ts")))
+        {
+            var name = Path.GetFileName(path);
+            var file = TestServer.Response.File(File.ReadAllBytes(path),
+                new() { ["Content-Type"] = name.EndsWith(".ts") ? "video/mp2t" : "application/vnd.apple.mpegurl" });
+            if (handler(name, file) is { } custom) server.Route("/s/" + name, custom);
+            else server.Route("/s/" + name, file);
+        }
+    }
+
+    /// <summary>
+    /// yt-dlp's resume record (.ytdl) can disagree with .part in parallel downloads: threads race on the fragment number,
+    /// or a stop lands after the data is written but before the record is. The record is corrupted by hand (ahead:
+    /// 31–36 would be skipped; behind: 26–30 would be appended twice); the resumed download must still be exactly 40 s.
+    /// </summary>
+    [WindowsTheory]
+    [InlineData(36)]
+    [InlineData(25)]
+    public async Task PauseResumeIgnoresWrongResumeRecord(int recordedIndex)
+    {
+        using var server = new TestServer();
+        var refusals = 0;
+        var held = 1;
+        // The 31st audio segment doesn't come until the download is paused: .part has 1–30, later ones are fragment files.
+        ServeSplitStream(server, (name, file) => name != "a030.ts" ? null
+            : _ => { if (Volatile.Read(ref held) == 0) return file; Interlocked.Increment(ref refusals); return TestServer.Response.Code(403); });
+        var sleep = YtDlpEngine.FragmentRetrySleep;
+        YtDlpEngine.FragmentRetrySleep = "fragment:2";
+        try
+        {
+            var store = new DownloadStore(new YtDlpEngine(), null);
+            store.Add([new DownloadRequest(server.Url("/s/master.m3u8")) { Video = true, SaveAs = $"Duraklatılan {recordedIndex}" }]);
+            var item = store.Items[0];
+            Assert.True(await TestEnvironment.WaitUntil(() => Volatile.Read(ref refusals) > 0, 60), "the audio segment was not requested");
+            await Task.Delay(1000);
+            store.TogglePause(item);
+            Assert.Equal(StatusKind.Paused, item.Status.Kind);
+            await Task.Delay(1500);
+
+            var temporary = Path.Combine(AppFolders.Caches, "yt-dlp", item.Id.ToString().ToUpperInvariant());
+            var record = Directory.GetFiles(temporary, "*.ytdl").FirstOrDefault();
+            Assert.NotNull(record);
+            File.WriteAllText(record!, $"{{\"downloader\": {{\"current_fragment\": {{\"index\": {recordedIndex}}}}}}}");
+
+            Volatile.Write(ref held, 0);
+            store.TogglePause(item);
+            await TestEnvironment.WaitUntil(() => item.IsCompleted || item.IsFailed, 120);
+            Assert.True(item.IsCompleted, item.Status.Message);
+            var audio = AudioDuration(item.Destination!);
+            Assert.True(Math.Abs(audio - 40) < 0.5, $"audio {audio} s (should be 40)");
+        }
+        finally { YtDlpEngine.FragmentRetrySleep = sleep; }
+    }
+
+    /// <summary>Real length of the file's audio in seconds: AAC packets × 1024 samples / sample rate. The stream's
+    /// duration comes from timestamps, where skipped segments stay as a hole without shortening it.</summary>
     static double AudioDuration(string file)
     {
         var ffprobe = Tools.Find("ffprobe") ?? Path.Combine(Path.GetDirectoryName(Tools.Find("ffmpeg")!)!, "ffprobe.exe");
         var info = new ProcessStartInfo(ffprobe) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true };
-        foreach (var a in (string[])["-v", "error", "-select_streams", "a", "-show_entries", "stream=duration", "-of", "csv=p=0", file])
+        foreach (var a in (string[])["-v", "error", "-select_streams", "a", "-count_packets",
+                     "-show_entries", "stream=sample_rate,nb_read_packets", "-of", "csv=p=0", file])
             info.ArgumentList.Add(a);
         using var process = Process.Start(info)!;
-        var output = process.StandardOutput.ReadToEnd();
+        var values = process.StandardOutput.ReadToEnd().Trim().Split(',')
+            .Select(v => double.Parse(v, System.Globalization.CultureInfo.InvariantCulture)).ToArray();
         process.WaitForExit();
-        return double.Parse(output.Trim(), System.Globalization.CultureInfo.InvariantCulture);
+        return values[1] * 1024 / values[0];
     }
 
     /// <summary>ffmpeg decodes the whole file without errors (a wrongly decrypted file would not).</summary>
@@ -147,37 +226,11 @@ public class HlsProtectionTests
     [InlineData(int.MaxValue)]
     public async Task ResumesAfterMissingFragment(int refused)
     {
-        var ffmpeg = Tools.Find("ffmpeg");
-        Assert.NotNull(ffmpeg);
-        var folder = TestEnvironment.Scratch();
-        foreach (var (input, codec, prefix) in new[] {
-            ("testsrc=size=320x180:rate=25", new[] { "-c:v", "libx264", "-g", "25", "-an" }, "v"),
-            ("sine=frequency=440", new[] { "-c:a", "aac" }, "a") })
-        {
-            var info = new ProcessStartInfo(ffmpeg!) { WorkingDirectory = folder, UseShellExecute = false, CreateNoWindow = true };
-            foreach (var a in new[] { "-loglevel", "error", "-y", "-f", "lavfi", "-i", input, "-t", "40" }.Concat(codec)
-                .Concat(["-f", "hls", "-hls_time", "1", "-hls_playlist_type", "vod", "-hls_segment_filename", $"{prefix}%03d.ts", $"{prefix}.m3u8"]))
-                info.ArgumentList.Add(a);
-            using var process = Process.Start(info)!;
-            process.WaitForExit();
-            Assert.Equal(0, process.ExitCode);
-        }
-        const string master = "#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud\",NAME=\"Türkçe\",DEFAULT=YES,AUTOSELECT=YES,URI=\"a.m3u8\"\n"
-            + "#EXT-X-STREAM-INF:BANDWIDTH=500000,RESOLUTION=320x180,CODECS=\"avc1.64000d,mp4a.40.2\",AUDIO=\"aud\"\nv.m3u8\n";
         using var server = new TestServer();
-        server.Route("/s/master.m3u8", TestServer.Response.Text(master, new() { ["Content-Type"] = "application/vnd.apple.mpegurl" }));
         var refusals = 0;
-        foreach (var path in Directory.GetFiles(folder).Where(f => f.EndsWith(".m3u8") || f.EndsWith(".ts")))
-        {
-            var name = Path.GetFileName(path);
-            var file = TestServer.Response.File(File.ReadAllBytes(path),
-                new() { ["Content-Type"] = name.EndsWith(".ts") ? "video/mp2t" : "application/vnd.apple.mpegurl" });
-            if (name == "a020.ts")
-                // yt-dlp tries a fragment 11 times (1 + 10 retries).
-                server.Route("/s/" + name, _ => Interlocked.Increment(ref refusals) <= refused ? TestServer.Response.Code(403) : file);
-            else
-                server.Route("/s/" + name, file);
-        }
+        ServeSplitStream(server, (name, file) => name != "a020.ts" ? null
+            // yt-dlp tries a fragment 11 times (1 + 10 retries).
+            : _ => Interlocked.Increment(ref refusals) <= refused ? TestServer.Response.Code(403) : file);
         var sleep = YtDlpEngine.FragmentRetrySleep;
         YtDlpEngine.FragmentRetrySleep = "fragment:0";
         try

@@ -156,6 +156,8 @@ public sealed partial class YtDlpEngine : IDownloadEngine
         var cookies = CookieVault.Shared.CookiesFor(item.Url);
         var arguments = Arguments(item, cookies);
         CookieVault.Shared.RequestIfNeeded(item.Url);
+        // A paused or failed stream download resumes from the fragments on disk, not from yt-dlp's resume record.
+        DiscardFragmentState(TemporaryFolder(item.Id));
         var tree = new ProcessJob();
         Process process;
         try { process = ProcessJob.Start(Tools.StartInfo(binary, arguments), tree); }
@@ -226,9 +228,8 @@ public sealed partial class YtDlpEngine : IDownloadEngine
                         if (error != null && IsMissingFragment(error) && fragmentResumes.GetValueOrDefault(item.Id) < MaxFragmentResumes)
                         {
                             // A fragment could not be fetched (expired link, temporary 403/429); run again, yt-dlp re-reads the
-                            // playlist. Where the unfinished track stopped can't be trusted, so it starts over (DiscardFragmentState).
+                            // playlist and reuses the fetched fragments from disk (see Launch).
                             fragmentResumes[item.Id] = fragmentResumes.GetValueOrDefault(item.Id) + 1;
-                            DiscardFragmentState(TemporaryFolder(item.Id));
                             // The last attempt may skip the fragment; in parallel even skipping fails with "[Errno 2]", so one connection.
                             if (fragmentResumes[item.Id] >= MaxFragmentResumes) singleConnection.Add(item.Id);
                             Launch(item);
@@ -322,6 +323,9 @@ public sealed partial class YtDlpEngine : IDownloadEngine
         // with "[Errno 2]". Retry it a few seconds apart; if it still fails the download stops and the engine resumes it
         // (with a fresh playlist). The last attempt may skip it: the file arrives, with a small gap at worst.
         arguments.AddRange(["--retry-sleep", FragmentRetrySleep]);
+        // Fetched fragments stay on disk after joining: a stopped download resumes from them (DiscardFragmentState).
+        // They are removed once the video/audio track is finished (RemoveFragments).
+        arguments.Add("--keep-fragments");
         if (fragmentResumes.GetValueOrDefault(item.Id) < MaxFragmentResumes) arguments.Add("--abort-on-unavailable-fragments");
         if (!DownloadSources.IsKnownVideoSite(item.Url))
         {
@@ -465,7 +469,7 @@ public sealed partial class YtDlpEngine : IDownloadEngine
                 if (state == "finished")
                 {
                     finishedParts.TryAdd(item.Id, new());
-                    finishedParts[item.Id].Add(file);
+                    if (finishedParts[item.Id].Add(file)) _ = Task.Run(() => RemoveFragments(file));
                     segmentedBytes[item.Id] = 0;
                 }
                 item.DownloadedBytes = itemParts.Values.Sum() + segmentedBytes.GetValueOrDefault(item.Id);
@@ -533,11 +537,13 @@ public sealed partial class YtDlpEngine : IDownloadEngine
         }
     }
 
-    /// <summary>Deletes the resume record (.ytdl) and the joined part (.part) of an unfinished HLS/DASH track.
-    /// In parallel fragment downloads yt-dlp's threads race on the fragment number written to .ytdl (it can run ahead),
-    /// and after "[Errno 2] … part-FragN" / "write to closed file" the last fragment may be missing from .part. Resuming
-    /// then skipped fragments: the file looked "completed" but had seconds of video/audio missing. With these gone the
-    /// track starts over; fetched but unjoined fragments (.part-FragN) are reused from disk, a finished track is kept.</summary>
+    /// <summary>Deletes the resume record (.ytdl) and the joined part (.part) of an unfinished HLS/DASH track; yt-dlp
+    /// rejoins it from the fragments kept on disk (--keep-fragments, .part-FragN) without the network and fetches only
+    /// the missing ones. The record can disagree with .part: in parallel fragment downloads yt-dlp's threads race on the
+    /// fragment number (fragments get skipped), a stop that lands after the data but before the record is written makes
+    /// a fragment get appended twice, and after "[Errno 2]" / "write to closed file" the last fragment may be missing
+    /// from .part. The result looked "completed" but had seconds of video/audio missing or repeated. Fragment files are
+    /// renamed only once complete, so they can always be trusted.</summary>
     public static void DiscardFragmentState(string folder)
     {
         if (!Directory.Exists(folder)) return;
@@ -546,6 +552,14 @@ public sealed partial class YtDlpEngine : IDownloadEngine
             try { File.Delete(record); } catch { }
             try { File.Delete(record[..^".ytdl".Length] + ".part"); } catch { }
         }
+    }
+
+    /// <summary>Deletes the fragments of a finished video/audio track kept by --keep-fragments.</summary>
+    public static void RemoveFragments(string track)
+    {
+        if (Path.GetDirectoryName(track) is not { } folder || !Directory.Exists(folder)) return;
+        foreach (var fragment in Directory.GetFiles(folder, Path.GetFileName(track) + ".part-Frag*"))
+            try { File.Delete(fragment); } catch { }
     }
 
     static void RemoveTemporaryFolder(Guid id)

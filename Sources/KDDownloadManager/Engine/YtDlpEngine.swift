@@ -184,6 +184,8 @@ final class YtDlpEngine: DownloadEngine {
         let cookies = CookieVault.shared.cookies(for: item.url)
         process.arguments = arguments(for: item, cookies: cookies)
         CookieVault.shared.requestIfNeeded(for: item.url)
+        // Duraklatılan/düşen akış indirmesi yt-dlp'nin "kaldığı yer" kaydıyla değil, diskteki parçalardan sürer.
+        Self.discardFragmentState(in: Self.temporaryFolder(for: item.id))
         var environment = Executables.environment
         // Boruya yazarken Python çıktıyı tamponluyor; satırlar geç ve toplu gelmesin.
         environment["PYTHONUNBUFFERED"] = "1"
@@ -272,10 +274,9 @@ final class YtDlpEngine: DownloadEngine {
                     return
                 }
                 if let error, Self.isMissingFragment(error), fragmentResumes[item.id, default: 0] < Self.maxFragmentResumes {
-                    // Parça alınamadı (süresi dolan bağlantı, geçici 403/429); yeniden çalışınca liste taze alınır. Yarım kalan
-                    // parçanın kaldığı yer güvenilmez olduğu için o parça (görüntü ya da ses) baştan iner (discardFragmentState).
+                    // Parça alınamadı (süresi dolan bağlantı, geçici 403/429); yeniden çalışınca liste taze alınır, inen
+                    // parçalar diskten kullanılır (bkz. launch).
                     fragmentResumes[item.id, default: 0] += 1
-                    Self.discardFragmentState(in: Self.temporaryFolder(for: item.id))
                     if fragmentResumes[item.id, default: 0] >= Self.maxFragmentResumes {
                         // Son denemede parça atlanabilir; paralel indirmede atlama da "[Errno 2]" ile düşüyor, tek bağlantıyla iner.
                         singleConnection.insert(item.id)
@@ -374,6 +375,9 @@ final class YtDlpEngine: DownloadEngine {
         // ile düşüyordu. Önce birkaç saniye arayla yeniden denenir; yine alınamazsa indirme durur ve motor kaldığı yerden
         // sürdürür (liste taze alınır). Son denemede atlamaya izin verilir: küçük bir boşlukla da olsa dosya iner.
         arguments += ["--retry-sleep", Self.fragmentRetrySleep]
+        // İnen parçalar birleştirildikten sonra da diskte kalır: durdurulan indirme bunlardan sürer (discardFragmentState).
+        // Görüntü/ses bitince parçaları silinir (removeFragments).
+        arguments += ["--keep-fragments"]
         if fragmentResumes[item.id, default: 0] < Self.maxFragmentResumes {
             arguments += ["--abort-on-unavailable-fragments"]
         }
@@ -521,7 +525,9 @@ final class YtDlpEngine: DownloadEngine {
             itemParts[file] = progress["downloaded_bytes"]?.int64Value ?? itemParts[file] ?? 0
             parts[item.id] = itemParts
             if state == "finished" {
-                finishedParts[item.id, default: []].insert(file)
+                if finishedParts[item.id, default: []].insert(file).inserted {
+                    Task.detached(priority: .utility) { Self.removeFragments(of: URL(fileURLWithPath: file)) }
+                }
                 segmentedBytes[item.id] = 0
             }
             let downloaded = itemParts.values.reduce(0, +) + segmentedBytes[item.id, default: 0]
@@ -597,18 +603,29 @@ final class YtDlpEngine: DownloadEngine {
         return caches.appendingPathComponent("KDDownloadManager/yt-dlp/\(id.uuidString)", isDirectory: true)
     }
 
-    /// Yarım kalan HLS/DASH indirmesinin "kaldığı yer" kaydını (.ytdl) ve birleştirilmiş kısmını (.part) siler.
-    /// yt-dlp paralel parça indirmesinde .ytdl'deki parça numarasını iş parçacıkları arasındaki yarışla ileri yazabiliyor;
-    /// "[Errno 2] … part-FragN" ya da "write to closed file" ile düşünce .part'a son parça hiç yazılmamış da olabiliyor.
-    /// Kaldığı yerden sürdürünce aradaki parçalar atlanıyor, dosya "tamamlandı" görünse de görüntü/seste saniyelerce
-    /// boşluk kalıyordu. Silinince o parça baştan iner; inip birleştirilmemiş parçalar (.part-FragN) diskten kullanılır,
-    /// tamamlanmış görüntü/ses dosyası korunur.
+    /// Yarım kalan HLS/DASH indirmesinin "kaldığı yer" kaydını (.ytdl) ve birleştirilmiş kısmını (.part) siler; yt-dlp
+    /// o görüntüyü/sesi --keep-fragments ile diskte duran parçalardan (.part-FragN) ağa çıkmadan yeniden birleştirir,
+    /// yalnızca eksik parçaları indirir. Kayıt .part ile tutarlı olmayabiliyor: paralel parça indirmesinde parça numarası
+    /// iş parçacıkları arasındaki yarışla ileri yazılıyor (parçalar atlanır), durdurma veri yazıldıktan sonra ama kayıt
+    /// güncellenmeden gelirse parça iki kez ekleniyor; "[Errno 2]"/"write to closed file" ile düşünce son parça .part'a
+    /// hiç yazılmamış olabiliyor. Sonuç "tamamlandı" görünen ama saniyelerce eksik ya da tekrarlı video/ses oluyordu.
+    /// Parça dosyaları ise tamamı inince adlandırıldığı için her zaman güvenilir.
     nonisolated static func discardFragmentState(in folder: URL) {
         let manager = FileManager.default
         guard let names = try? manager.contentsOfDirectory(atPath: folder.path) else { return }
         for name in names where name.hasSuffix(".ytdl") {
             try? manager.removeItem(at: folder.appendingPathComponent(name))
             try? manager.removeItem(at: folder.appendingPathComponent(String(name.dropLast(".ytdl".count)) + ".part"))
+        }
+    }
+
+    /// Bitmiş görüntünün/sesin --keep-fragments ile tutulan parçalarını siler (yer kaplamasınlar).
+    nonisolated static func removeFragments(of track: URL) {
+        let folder = track.deletingLastPathComponent()
+        let prefix = track.lastPathComponent + ".part-Frag"
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        for name in names where name.hasPrefix(prefix) {
+            try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
         }
     }
 
