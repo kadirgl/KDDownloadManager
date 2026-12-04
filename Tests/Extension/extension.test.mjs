@@ -139,3 +139,30 @@ test("× butonu videoyu soru sormadan gizler (Geri al / Bu sitede kapat bildirim
     for (const [lang, messages] of Object.entries(locales)) assert.ok(!(key in messages), `${lang}: ${key} hâlâ var`);
   }
 });
+
+test("akış isteğinin Referer ve Origin'i: yakalanan başlıklar, yoksa oynatıcının çerçevesi", () => {
+  // Tarayıcının gönderdiği başlıklar yakalandıysa aynen (referrer politikası yüzünden yalnızca köken olabilir).
+  assert.deepEqual(app.streamHeaders({
+    kind: "hls", url: "https://cdn.test/a.m3u8", referer: "https://player.test/", origin: "https://player.test", captured: true,
+  }, "https://site.test/film"), { referrer: "https://player.test/", origin: "https://player.test" });
+  // Yakalandı ama tarayıcı Origin göndermemişti (aynı köken ya da <video src>): Origin eklenmez.
+  assert.deepEqual(app.streamHeaders({
+    kind: "hls", url: "https://cdn.test/a.m3u8", referer: "https://player.test/embed/1", captured: true,
+  }, "https://site.test/film"), { referrer: "https://player.test/embed/1", origin: null });
+  // Yakalanmadıysa: akışı isteyen çerçevenin adresi; liste başka bir sitedense onun kökeni Origin olur.
+  assert.deepEqual(app.streamHeaders({ kind: "hls", url: "https://cdn.test/a.m3u8", documentUrl: "https://player.test/embed/1" },
+    "https://site.test/film"), { referrer: "https://player.test/embed/1", origin: "https://player.test" });
+  assert.deepEqual(app.streamHeaders({ kind: "hls", url: "https://site.test/a.m3u8" }, "https://site.test/film"),
+    { referrer: "https://site.test/film", origin: null });
+  // Doğrudan dosyada (<video src>) tarayıcı Origin göndermez.
+  assert.deepEqual(app.streamHeaders({ kind: "file", url: "https://cdn.test/a.mp4" }, "https://site.test/film"),
+    { referrer: "https://site.test/film", origin: null });
+  // Bozuk Origin gönderilmez.
+  assert.equal(app.streamHeaders({ kind: "hls", url: "https://cdn.test/a.m3u8", origin: "https://x.test\r\nX: 1", captured: true }).origin, null);
+});
+
+test("arka plan akışların istek başlıklarını yakalıyor (Referer/Origin yalnızca extraHeaders ile görünür)", () => {
+  const background = read("background.js");
+  assert.match(background, /onSendHeaders\.addListener\([\s\S]*?\["requestHeaders", "extraHeaders"\]/);
+  assert.ok(manifest.content_scripts.some((s) => s.all_frames && s.js.includes("videos.js")), "videos.js çerçevelerde de çalışmalı");
+});

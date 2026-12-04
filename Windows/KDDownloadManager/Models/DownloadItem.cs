@@ -193,6 +193,8 @@ public sealed class DownloadItem : INotifyPropertyChanged
     public string? Destination { get => _destination; set => Set(ref _destination, value); }
 
     public string? Referrer { get; set; }
+    /// <summary>Origin header for the stream's requests (the embedded player's site); see DownloadRequest.Origin.</summary>
+    public string? Origin { get; set; }
     public string? UserAgent { get; set; }
     /// <summary>Never written to disk.</summary>
     public string? Cookies { get; set; }

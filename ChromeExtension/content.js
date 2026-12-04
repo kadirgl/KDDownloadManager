@@ -211,11 +211,19 @@ globalThis.KDPageMeta = () => {
     } catch {
       found = null; // Sitenin düzeni beklenmedik; gönderisiz devam.
     }
+    let drm = false;
+    try {
+      // Oynatıcı videoyu tarayıcının DRM modülüyle (EME: Widevine, PlayReady, FairPlay) çözüyorsa indirilemez.
+      drm = Boolean(video.mediaKeys);
+    } catch {
+      drm = false;
+    }
     return {
       urls: [...urls],
       duration: Number.isFinite(video.duration) ? video.duration : null,
       postUrl: found?.url ?? null,
       postTitle: found?.title ?? "",
+      drm,
     };
   };
 })();
@@ -232,13 +240,18 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return false;
   }
   if (message?.type === "kd-playlist" && /^https?:/i.test(message.url ?? "")) {
-    // Oynatıcının yaptığı gibi bu sayfanın kökeninden (referrer ve çerezlerle) istenir; yalnızca HLS listesi döner.
-    fetch(message.url, { credentials: "include", signal: AbortSignal.timeout(5000) })
-      .then(async (response) => {
-        if (!response.ok || Number(response.headers.get("content-length")) > 2 * 1024 * 1024) return null;
-        const text = await response.text();
-        return /^﻿?\s*#EXTM3U/.test(text.slice(0, 64)) ? text : null;
-      })
+    // Oynatıcının yaptığı gibi bu sayfanın kökeninden (referrer ve Origin'le) istenir; yalnızca HLS listesi döner.
+    // Oynatıcılar (hls.js gibi) listeyi çoğu zaman çerezsiz ister ve CDN'ler de çerezsiz CORS izni veriyor; çerezli
+    // istek orada CORS'a takılıyor. Önce oynatıcının varsayılanı, olmazsa çerezlerle denenir.
+    const read = async (credentials) => {
+      const response = await fetch(message.url, { credentials, signal: AbortSignal.timeout(5000) });
+      if (!response.ok || Number(response.headers.get("content-length")) > 2 * 1024 * 1024) return null;
+      const text = await response.text();
+      return /^\uFEFF?\s*#EXTM3U/.test(text.slice(0, 64)) ? text : null;
+    };
+    read("same-origin")
+      .catch(() => null)
+      .then((text) => text ?? read("include"))
       .then(sendResponse, () => sendResponse(null));
     return true;
   }

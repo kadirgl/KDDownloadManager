@@ -27,6 +27,9 @@ struct DownloadRequest: Decodable, Sendable {
     /// Chrome'un sunucudan öğrendiği dosya adı; sadece aria2 kendi adını bulana kadar gösterilir.
     var filename: String?
     var referrer: String?
+    /// Tarayıcının akışı isterken gönderdiği Origin ("https://oynatici.com"); başka siteden gömülen oynatıcıların
+    /// sunucuları listeyi ve parçaları yalnızca bununla veriyor. Biçimi bozuksa yok sayılır.
+    var origin: String?
     var userAgent: String?
     /// "ad=değer; ad2=değer2" biçiminde çerez başlığı.
     var cookies: String?
@@ -61,7 +64,7 @@ struct DownloadRequest: Decodable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case url, filename, referrer, userAgent, cookies, quality, cookieJar, video, saveAs, fromBrowserDownload, mime, savePath
-        case height, audioTrack
+        case height, audioTrack, origin
     }
 
     init(from decoder: Decoder) throws {
@@ -81,5 +84,12 @@ struct DownloadRequest: Decodable, Sendable {
         savePath = try? container.decodeIfPresent(String.self, forKey: .savePath)
         height = (try? container.decodeIfPresent(Int.self, forKey: .height)).flatMap { $0 > 0 && $0 <= 8640 ? $0 : nil }
         audioTrack = (try? container.decodeIfPresent(AudioTrack.self, forKey: .audioTrack)).flatMap { $0.isEmpty ? nil : $0 }
+        origin = (try? container.decodeIfPresent(String.self, forKey: .origin)).flatMap(Self.validOrigin)
+    }
+
+    /// "https://site.com" ya da "http://site.com:8080": şema, ana makine ve isteğe bağlı port; yol, boşluk ve satır
+    /// sonu yok (yt-dlp'ye ve aria2'ye başlık olarak gidiyor).
+    static func validOrigin(_ value: String) -> String? {
+        value.wholeMatch(of: #/https?://[A-Za-z0-9.\-\[\]:]+/#) != nil && value.count <= 300 ? value : nil
     }
 }

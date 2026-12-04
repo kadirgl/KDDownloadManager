@@ -455,6 +455,7 @@ final class DownloadStore {
             }
             if let preferred = item.preferredName { item.fileName = preferred }
             item.referrer = request.referrer
+            item.origin = request.origin
             item.userAgent = request.userAgent
             item.cookies = request.cookies
             item.quality = request.quality ?? .auto

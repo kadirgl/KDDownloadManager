@@ -128,6 +128,8 @@ final class DownloadItem: Identifiable {
     var folder: URL
     /// Tarayıcıdan gelen istek bilgileri; giriş gerektiren indirmelerde sunucu bunları bekliyor.
     var referrer: String?
+    /// Akış isteklerinin Origin başlığı (gömülü oynatıcının sitesi); bkz. `DownloadRequest.origin`.
+    var origin: String?
     var userAgent: String?
     /// Çerezler güvenlik için diske yazılmaz; uygulama yeniden açılınca kaybolur.
     var cookies: String?

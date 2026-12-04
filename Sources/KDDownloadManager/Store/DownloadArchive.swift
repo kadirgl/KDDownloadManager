@@ -39,6 +39,7 @@ struct DownloadArchive {
         var destination: String?
         // Çerezler bilerek saklanmıyor.
         var referrer: String?
+        var origin: String?
         var userAgent: String?
         var quality: VideoQuality?
         /// Adresi video sitesi olmayan ama video olarak indirilen (eklentinin işaretlediği) kayıtlar.
@@ -91,6 +92,7 @@ struct DownloadArchive {
             item.speedLimit = record.speedLimit
             item.destination = record.destination.map { URL(fileURLWithPath: $0) }
             item.referrer = record.referrer
+            item.origin = record.origin.flatMap(DownloadRequest.validOrigin)
             item.userAgent = record.userAgent
             item.quality = record.quality ?? .auto
             item.videoHeight = record.videoHeight
@@ -121,6 +123,7 @@ struct DownloadArchive {
                 error: error,
                 destination: item.destination?.path,
                 referrer: item.referrer,
+                origin: item.origin,
                 userAgent: item.userAgent,
                 quality: item.quality == .auto ? nil : item.quality,
                 video: item.source == .video && DownloadSource.detect(item.url) != .video ? true : nil,

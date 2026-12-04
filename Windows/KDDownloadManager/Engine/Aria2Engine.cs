@@ -157,7 +157,11 @@ public sealed partial class Aria2Engine : IDownloadEngine
         };
         if (item.Referrer != null) options["referer"] = item.Referrer;
         if (item.UserAgent != null) options["user-agent"] = item.UserAgent;
-        if (item.Cookies != null) options["header"] = new JsonArray("Cookie: " + item.Cookies);
+        // A file of a player embedded from another site: the server may want the Origin too.
+        var headers = new JsonArray();
+        if (item.Cookies != null) headers.Add("Cookie: " + item.Cookies);
+        if (item.Origin != null) headers.Add("Origin: " + item.Origin);
+        if (headers.Count > 0) options["header"] = headers;
         if (item.PreferredName != null) options["out"] = item.PreferredName;
         try
         {

@@ -9,6 +9,12 @@
 // yanındaki × ile o videoda gizlenir; ardından çıkan bildirimden "Bu sitede kapat" seçilebilir (açılır
 // pencereden geri açılır). Oynatıcıların kendi düğmeleri gibi fare videonun üzerinde birkaç saniye
 // hareketsiz kalınca (tam ekranda da) kaybolur, fare oynayınca geri gelir.
+//
+// Başka bir siteden gömülen oynatıcıda (iframe) buton ve menü üst sayfada açılır: iframe'in içinde menü kesiliyor,
+// küçük oynatıcılarda hiç sığmıyordu. Çerçevedeki betik videonun konumunu üst çerçeveye postMessage ile bildirir
+// (aradaki çerçeveler konumu kendi koordinatlarına çevirip yukarı iletir); üst sayfa butonu iframe'in üzerine koyar
+// ve "aldım" der. Cevap gelmezse (üst sayfada betik yok) ya da video tam ekransa buton eskisi gibi çerçevenin
+// içinde çıkar. Videonun bilgileri (kimliği, adresi, sayfa bilgileri) üst sayfaya arka plan üzerinden gelir.
 (() => {
   // Önizleme ve reklam gibi küçük videolarda buton çıkmasın.
   const MIN_WIDTH = 240;
@@ -25,6 +31,9 @@
 
   // Bu sürelerden sık olmamak üzere butonun yerinin boş olup olmadığına yeniden bakılır.
   const ROOM_CHECK_INTERVAL = 800;
+  // Üst çerçeve bu kadar sürede "aldım" demezse buton çerçevenin içinde gösterilir.
+  const ACK_TIMEOUT = 400;
+  const IN_FRAME = window !== window.top;
 
   const videos = document.getElementsByTagName("video");
   // × ile butonu gizlenen videolar (sayfa yenilenene kadar).
@@ -102,7 +111,8 @@
   // Videonun kimliği ve gönderisi (content.js). Akış sayfalarında (X, Reddit, Instagram…) kalite listesi
   // sayfanın değil videonun ait olduğu gönderinin adresinden istenir.
   const videoInfo = (video) => globalThis.KDVideoInfo?.(video) ?? null;
-  const formatsUrl = (info) => info?.postUrl || location.href;
+  const formatsUrl = (info, pageUrl = location.href) => info?.postUrl || pageUrl;
+  const isProxy = (video) => Boolean(video) && !(video instanceof Element);
   const withoutCount = (title) => title.replace(/^\(\d+\+?\)\s*/, "");
 
   // Oynatılan videonun doğrudan adresi (blob: değilse): yakalanan akışlarda yoksa o da listelenir.
@@ -125,13 +135,18 @@
   // Bulunan videoların satırları. HLS ana listesi tek video: kaliteleri (yüksekten düşüğe) ve ayrılmış
   // "Sadece ses"; birden fazla ses parçası varsa (dublaj / orijinal) üstte seçilir, seçilmezse varsayılan
   // parça gider. Birden fazla video varsa her biri "Video 2 · 1:42:10" gibi bir başlıkla ayrılır.
-  function streamRows(choices, meta, title) {
+  // DRM'li videolar (Widevine, FairPlay, PlayReady, SAMPLE-AES) indirme seçeneği yerine bir notla gösterilir.
+  function streamRows(choices, meta, title, frame) {
     const rows = [];
     const videos = choices.slice(0, 4);
     videos.forEach((choice, index) => {
+      if (choice.drm) {
+        rows.push(note(`${streamName(choice)} · ${t("drmProtected")}`, "error"));
+        return;
+      }
       if (!choice.qualities.length) {
         rows.push(option(menu, { name: streamName(choice), size: formatSize(choice.stream.size), glyph: "stream" },
-          { type: "stream-download", stream: choice.stream, meta }));
+          { type: "stream-download", stream: choice.stream, meta, frame }));
         return;
       }
       if (videos.length > 1) {
@@ -148,7 +163,7 @@
         }));
       }
       const message = (extra) => {
-        const entry = { type: "stream-download", stream: choice.stream, meta, title, audio: fallback, ...extra };
+        const entry = { type: "stream-download", stream: choice.stream, meta, title, audio: fallback, frame, ...extra };
         messages.push(entry);
         return entry;
       };
@@ -161,14 +176,32 @@
     return rows;
   }
 
+  // Menünün ihtiyaç duyduğu bilgiler: videonun kimliği, doğrudan adresi, sayfa bilgileri ve sayfanın adresi. Gömülü
+  // oynatıcının videosunda (üst sayfadaki buton) bunlar çerçeveden gelir; `frame` arka plana videonun çerçevesini söyler.
+  async function videoContext(video) {
+    if (!isProxy(video)) {
+      return { info: videoInfo(video), direct: directStream(video), pageMeta: globalThis.KDPageMeta?.() ?? null, pageUrl: location.href };
+    }
+    video.data ??= send({ type: "frame-video", frame: video.token }).then((data) => {
+      if (!data) video.data = null; // Bir sonraki denemede yeniden sorulsun.
+      return data;
+    });
+    const data = await video.data;
+    return { info: data?.info ?? null, direct: data?.direct ?? null, pageMeta: data?.meta ?? null, pageUrl: data?.url ?? location.href, frame: video.token };
+  }
+
   async function toggleMenu() {
     if (menuOpen()) {
       menu.close();
       return;
     }
     const video = target;
-    const info = videoInfo(video);
-    const pageUrl = formatsUrl(info);
+    // Gömülü oynatıcıda bilgiler tıklanınca yeniden alınır (süre, DRM oynatma başlayınca belli oluyor).
+    if (isProxy(video)) video.data = undefined;
+    const context = await videoContext(video);
+    if (target !== video) return;
+    const { info, frame } = context;
+    const pageUrl = formatsUrl(info, context.pageUrl);
     // Hepsi aynı anda başlar: kalite listesi (çoğu zaman buton belirdiğinde başlamış olur), uygulamanın
     // durumu ve yakalanan akışlar. Menü beklemeden iskeletiyle açılır.
     const formatsRequest = loadFormats(pageUrl, { retry: true });
@@ -177,14 +210,14 @@
     menu.panel.replaceChildren(header(info?.postTitle || withoutCount(document.title)), searching);
 
     // Gönderinin metni varsa videonun adı o (sayfanın başlığı değil).
-    const pageMeta = globalThis.KDPageMeta?.() ?? null;
+    const pageMeta = context.pageMeta;
     const meta = pageMeta && info?.postTitle ? { ...pageMeta, postTitle: info.postTitle } : pageMeta;
     // Yakalanan akışlardan yalnızca bu videonunkiler (sekmede önceden geçilen videolarınkiler de birikiyor).
     const identity = info ? { urls: info.urls, duration: info.duration } : null;
     const [status, captured, title] = await Promise.all([
       send({ type: "video-status" }),
-      send({ type: "streams", direct: directStream(video), video: identity }),
-      send({ type: "page-title", meta }),
+      send({ type: "streams", direct: context.direct, video: identity, frame }),
+      send({ type: "page-title", meta, frame }),
     ]);
     if (!menuOpen()) return;
     if (status?.accent) menu.accent(status.accent);
@@ -194,13 +227,14 @@
       return;
     }
 
-    // Yakalanan videolar hemen gösterilir; yt-dlp'nin kaliteleri gelince üste eklenir.
-    const choices = captured ?? [];
+    // Yakalanan videolar hemen gösterilir; yt-dlp'nin kaliteleri gelince üste eklenir. Oynatıcı videoyu DRM
+    // modülüyle çözüyorsa (EME) onun akışları da DRM'li.
+    const choices = (captured ?? []).map((choice) => (info?.drm ? { ...choice, drm: true } : choice));
     const pageTitle = title || withoutCount(document.title);
     const duration = choices.length === 1 ? choices[0].duration : null;
     const streamSection = [];
     if (choices.length > 0) {
-      streamSection.push(element("div", "heading", t("foundVideos")), ...streamRows(choices, meta, title || undefined));
+      streamSection.push(element("div", "heading", t("foundVideos")), ...streamRows(choices, meta, title || undefined, frame));
       // Akışlar varken iskelet kısa tutulur; asıl seçenekler zaten görünüyor.
       searching.querySelectorAll(".skeleton").forEach((row, index) => { if (index > 0) row.remove(); });
       menu.panel.replaceChildren(header(pageTitle, duration), searching, ...streamSection, footer());
@@ -211,7 +245,7 @@
     const formats = await formatsRequest;
     if (!menuOpen() || !searching.isConnected) return; // Menü kapandı ya da bir seçenek seçildi.
     if (!formats?.options?.length && streamSection.length === 0) {
-      menu.panel.replaceChildren(note(t("videoUrlNotFound")));
+      menu.panel.replaceChildren(note(info?.drm ? t("drmProtectedVideo") : t("videoUrlNotFound"), info?.drm ? "error" : ""));
       return;
     }
     if (formats?.options?.length) {
@@ -230,9 +264,40 @@
   }
 
   function eligible(video) {
+    if (isProxy(video)) {
+      const rect = rectOf(video);
+      return rect.width > 0 && rect.height > 0;
+    }
     const rect = video.getBoundingClientRect();
     return rect.width >= MIN_WIDTH && rect.height >= MIN_HEIGHT && getComputedStyle(video).visibility !== "hidden";
   }
+
+  // iframe'in içeriğinin (kenarlık ve dolgu dışında kalan) bu sayfadaki yeri.
+  function contentBox(frame) {
+    const rect = frame.getBoundingClientRect();
+    const style = getComputedStyle(frame);
+    const left = rect.left + frame.clientLeft + (Number.parseFloat(style.paddingLeft) || 0);
+    const top = rect.top + frame.clientTop + (Number.parseFloat(style.paddingTop) || 0);
+    const width = frame.clientWidth - (Number.parseFloat(style.paddingLeft) || 0) - (Number.parseFloat(style.paddingRight) || 0);
+    const height = frame.clientHeight - (Number.parseFloat(style.paddingTop) || 0) - (Number.parseFloat(style.paddingBottom) || 0);
+    return { left, top, right: left + Math.max(width, 0), bottom: top + Math.max(height, 0) };
+  }
+
+  // Çerçevenin bildirdiği (kendi koordinatlarındaki) dikdörtgen → bu sayfadaki yeri; iframe'in görünen alanıyla sınırlı.
+  function translate(frame, inner) {
+    const box = contentBox(frame);
+    const left = Math.max(box.left + inner.left, box.left);
+    const top = Math.max(box.top + inner.top, box.top);
+    const right = Math.min(box.left + inner.right, box.right);
+    const bottom = Math.min(box.top + inner.bottom, box.bottom);
+    return { left, top, right: Math.max(right, left), bottom: Math.max(bottom, top), width: Math.max(right - left, 0), height: Math.max(bottom - top, 0) };
+  }
+
+  // Butonun bağlandığı şeyin yeri: sayfadaki <video> ya da gömülü oynatıcıdaki videonun vekili.
+  const rectOf = (video) => (isProxy(video) ? translate(video.frame, video.inner) : video.getBoundingClientRect());
+  const alive = (video) => (isProxy(video) ? video.frame.isConnected : video.isConnected);
+  // Tıklanabilir öğe aranırken videoyu kapsayan öğeler sayılmaz; gömülü oynatıcıda video iframe'in kendisi.
+  const element_ = (video) => (isProxy(video) ? video.frame : video);
 
   // Bir noktada sayfanın yazısı var mı: imlecin o noktaya düşeceği metnin satır kutuları noktayı içeriyorsa.
   function textAt(x, y) {
@@ -251,7 +316,7 @@
   // (bazı sitelerde bütün kart bir link).
   function controlAt(x, y, video) {
     const hit = document.elementFromPoint(x, y)?.closest("a, button, input, select, textarea, [role=button], [role=link]");
-    return Boolean(hit && !hit.contains(video));
+    return Boolean(hit && !hit.contains(element_(video)));
   }
 
   // Butonun kaplayacağı alanda (çevresinde biraz pay bırakarak) yazı ya da düğme var mı; 5×4 noktaya
@@ -294,11 +359,11 @@
   // dışarıda yer kalmadığında ya da dışarısı yazı/düğmeyle doluysa girer (sağ üst köşe).
   function place({ measure = false } = {}) {
     if (!menu || !target) return;
-    if (!target.isConnected || !eligible(target)) {
+    if (!alive(target) || !eligible(target)) {
       if (!menuOpen()) hide();
       return;
     }
-    const rect = target.getBoundingClientRect();
+    const rect = rectOf(target);
     const viewportWidth = document.documentElement.clientWidth;
     const viewportHeight = document.documentElement.clientHeight;
     const width = menu.host.getBoundingClientRect().width || 90;
@@ -337,7 +402,13 @@
     place({ measure: true });
     // Kalite listesi yt-dlp ile birkaç saniye sürüyor: buton belirir belirmez sorulur ki tıklanınca hazır
     // olsun (sayfa başına bir kez; uygulama da 10 dakika hatırlıyor).
-    loadFormats(formatsUrl(videoInfo(video)));
+    if (isProxy(video)) {
+      videoContext(video).then((context) => {
+        if (context.info || context.pageUrl !== location.href) loadFormats(formatsUrl(context.info, context.pageUrl));
+      });
+    } else {
+      loadFormats(formatsUrl(videoInfo(video)));
+    }
   }
 
   function hide() {
@@ -351,7 +422,8 @@
   function scheduleHide(delay = HIDE_DELAY) {
     clearTimeout(hideTimer);
     hideTimer = setTimeout(() => {
-      if (!menuOpen()) hide();
+      // Fare butonun üzerindeyse kalır (gömülü oynatıcıda "çerçeveden çıktı" haberi butona gelince geliyor).
+      if (!menuOpen() && !menu?.host.matches(":hover")) hide();
     }, delay);
   }
 
@@ -389,12 +461,156 @@
     const light = [...videos].find(usable);
     const video = light ?? shadowVideoAt(path, x, y);
     if (usable(video)) {
+      if (relay(video)) return;
       show(video);
       scheduleHide(IDLE_DELAY);
       return;
     }
+    leaveRelay();
     if (target && !menuOpen()) scheduleHide();
   }
+
+  // --- Gömülü oynatıcılar: butonu üst sayfaya taşıma -------------------------------------------------
+
+  // Çerçeve tarafı. Her video için rastgele bir belirteç; üst sayfa "aldım" dediyse buton orada, demediyse burada.
+  const tokens = new WeakMap();
+  const byToken = new Map();
+  const acked = new Set();
+  const local = new WeakSet();
+  let relayed = null;
+
+  function tokenFor(video) {
+    let token = tokens.get(video);
+    if (!token) {
+      token = Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, "0")).join("");
+      tokens.set(video, token);
+      byToken.set(token, video);
+      if (byToken.size > 50) byToken.delete(byToken.keys().next().value);
+    }
+    return token;
+  }
+
+  // Videonun çerçevedeki yeri üst çerçeveye; buton bu çerçevede gösterilecekse false.
+  function relay(video, op = "hover") {
+    if (!IN_FRAME || local.has(video) || document.fullscreenElement) return false;
+    const token = tokenFor(video);
+    const r = video.getBoundingClientRect();
+    if (relayed !== video) {
+      leaveRelay();
+      relayed = video;
+      send({ type: "frame-hover", token });
+      if (!acked.has(token)) {
+        setTimeout(() => {
+          if (acked.has(token) || relayed !== video) return;
+          // Üst sayfa cevap vermedi (betiği yok): buton bu çerçevede.
+          local.add(video);
+          relayed = null;
+          show(video);
+          scheduleHide(IDLE_DELAY);
+        }, ACK_TIMEOUT);
+      }
+    }
+    if (target) hide();
+    window.parent.postMessage({ kd: "kd-video", op, token, rect: { left: r.left, top: r.top, right: r.right, bottom: r.bottom } }, "*");
+    return true;
+  }
+
+  function leaveRelay() {
+    if (!relayed) return;
+    window.parent.postMessage({ kd: "kd-video", op: "leave", token: tokenFor(relayed) }, "*");
+    relayed = null;
+  }
+
+  if (IN_FRAME) {
+    // Fare çerçeveden çıktı.
+    document.addEventListener("pointerout", (event) => {
+      if (!event.relatedTarget) leaveRelay();
+    }, { passive: true });
+    // Çerçeve kayınca video da kayar.
+    addEventListener("scroll", () => {
+      if (relayed) relay(relayed, "move");
+    }, { passive: true, capture: true });
+    // Üst sayfadaki buton tıklandı: videonun bilgileri (arka plan üzerinden).
+    chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+      if (sender.id !== chrome.runtime.id || message?.type !== "kd-frame-video") return false;
+      const video = byToken.get(message.token);
+      if (!video) return false;
+      sendResponse({
+        info: videoInfo(video), direct: directStream(video), meta: globalThis.KDPageMeta?.() ?? null, url: location.href,
+      });
+      return false;
+    });
+  }
+
+  // Bir mesajı gönderen alt çerçevenin bu sayfadaki <iframe>'i.
+  function frameOf(source) {
+    if (!source) return null;
+    for (const frame of document.querySelectorAll("iframe, frame")) {
+      try {
+        if (frame.contentWindow === source) return frame;
+      } catch {
+        // Erişilemeyen çerçeve.
+      }
+    }
+    return null;
+  }
+
+  // Üst sayfa tarafı: alt çerçevedeki videonun vekili (belirteç başına bir tane; × ile gizlenmesi de ona bağlı).
+  const proxies = new Map();
+  // Aradaki çerçeveler: belirteç → "aldım"ın iletileceği alt çerçeve.
+  const children = new Map();
+
+  function frameVideo(frame, data, source) {
+    let proxy = proxies.get(data.token);
+    if (!proxy) {
+      proxy = { token: data.token, frame, inner: data.rect ?? { left: 0, top: 0, right: 0, bottom: 0 }, data: undefined };
+      proxies.set(data.token, proxy);
+      if (proxies.size > 50) proxies.delete(proxies.keys().next().value);
+    }
+    proxy.frame = frame;
+    if (data.rect) proxy.inner = data.rect;
+    // Site kapalı ya da video gizlenmiş olsa da "aldım": buton çerçevede de çıkmasın.
+    if (data.op !== "leave") source.postMessage({ kd: "kd-video-ack", token: data.token }, "*");
+    if (data.op === "leave") {
+      if (target === proxy && !menuOpen()) scheduleHide();
+    } else if (data.op === "move") {
+      if (target === proxy) place();
+    } else if (!siteHidden && !dismissed.has(proxy)) {
+      show(proxy);
+      scheduleHide(IDLE_DELAY);
+    }
+  }
+
+  const finite = (rect) => rect && ["left", "top", "right", "bottom"].every((k) => Number.isFinite(rect[k]));
+
+  addEventListener("message", (event) => {
+    const data = event.data;
+    if (!data || typeof data !== "object" || typeof data.token !== "string" || !/^[0-9a-f]{24}$/.test(data.token)) return;
+    if (data.kd === "kd-video-ack") {
+      if (event.source !== window.parent) return;
+      const child = children.get(data.token);
+      if (child) child.postMessage(data, "*");
+      else if (byToken.has(data.token)) acked.add(data.token);
+      return;
+    }
+    if (data.kd !== "kd-video" || !["hover", "move", "leave"].includes(data.op)) return;
+    if (data.op !== "leave" && !finite(data.rect)) return;
+    const frame = frameOf(event.source);
+    if (!frame) return;
+    if (IN_FRAME) {
+      // Aradaki çerçeve: konumu kendi koordinatlarına çevirip yukarı iletir.
+      children.set(data.token, event.source);
+      if (children.size > 50) children.delete(children.keys().next().value);
+      const forwarded = { ...data };
+      if (data.rect) {
+        const box = contentBox(frame);
+        forwarded.rect = { left: box.left + data.rect.left, top: box.top + data.rect.top, right: box.left + data.rect.right, bottom: box.top + data.rect.bottom };
+      }
+      window.parent.postMessage(forwarded, "*");
+      return;
+    }
+    frameVideo(frame, data, event.source);
+  });
 
   loadSiteSetting();
   // Açılır pencereden bu site için yeniden açılır ya da kapatılırsa hemen uygulanır.

@@ -186,7 +186,9 @@ final class Aria2Engine: DownloadEngine {
         // Tarayıcıdan geldiyse aynı istek bilgileriyle indir; giriş gerektiren siteler bunları bekliyor.
         if let referrer = item.referrer { options["referer"] = .string(referrer) }
         if let userAgent = item.userAgent { options["user-agent"] = .string(userAgent) }
-        if let cookies = item.cookies { options["header"] = [.string("Cookie: " + cookies)] }
+        // Başka siteden gömülen oynatıcının dosyası: sunucu Origin'i de bekleyebiliyor.
+        let headers = [item.cookies.map { "Cookie: " + $0 }, item.origin.map { "Origin: " + $0 }].compactMap { $0 }
+        if !headers.isEmpty { options["header"] = .array(headers.map(JSONValue.string)) }
         // Sayfada yakalanan video dosyaları anlamsız adlarla geliyor; eklentinin verdiği adla kaydet.
         if let name = item.preferredName { options["out"] = .string(name) }
         Task {

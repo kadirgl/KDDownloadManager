@@ -37,6 +37,7 @@ enum ErrorText {
         guard let message, !message.isEmpty else { return String(localized: "Video indirilemedi (kod \(exitCode))") }
         let rules: [(needles: [String], text: String)] = [
             (["No space left"], diskFull(remaining: nil)),
+            (["DRM protected"], String(localized: "Video DRM ile korunuyor; indirilemez")),
             (["Unsupported URL"], String(localized: "Bu sayfada indirilebilir video bulunamadı")),
             (["Private video"], String(localized: "Video gizli; yalnızca sahibi izleyebilir")),
             (["members-only", "Join this channel"], String(localized: "Video yalnızca kanal üyelerine açık")),
@@ -50,6 +51,12 @@ enum ErrorText {
               "Connection refused", "Network is unreachable"], String(localized: "Siteye bağlanılamadı; internet bağlantınızı kontrol edin")),
             (["timed out"], String(localized: "Bağlantı zaman aşımına uğradı")),
         ]
+        // Sunucu cevap verip reddettiyse ("Unable to download webpage: HTTP Error 403") bağlantı sorunu değil; kod
+        // gösterilir (Referer/Origin isteyen akış sunucuları böyle reddediyor).
+        if !message.localizedCaseInsensitiveContains("DRM protected"), message.contains("HTTP Error"),
+           let status = httpStatus(in: message) {
+            return http(status)
+        }
         for rule in rules where rule.needles.contains(where: { message.localizedCaseInsensitiveContains($0) }) {
             return rule.text
         }

@@ -2,7 +2,10 @@ import {
   QUALITIES, VIDEO_HOSTS, accentColor, classifyStream, describe, fetchFormats, flashBadge, isAppRunning,
   isDownloadable, isVideoPage, resolveVideoTitle, sayHello, sendStream, sendToApp, streamSaveAs, t,
 } from "./app.js";
-import { addStream, choicesForVideo, mightBePlaylist, parsePlaylist, readPlaylist, streamChoices } from "./hls.js";
+import {
+  MAX_PLAYLIST_BYTES, addStream, choicesForVideo, isProtectedManifest, mightBePlaylist, parsePlaylist, readPlaylist,
+  streamChoices, streamInfo,
+} from "./hls.js";
 import { appStatus, handleInstalled, openWelcome } from "./install.js";
 import { registerTakeover } from "./takeover.js";
 
@@ -192,6 +195,9 @@ async function imageExtension(src) {
 // için uygulamaya istekleri arka plan yapıyor.
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   const isPage = (url) => /^https?:/i.test(url ?? "");
+  // İsteği gönderen çerçeve; gömülü oynatıcının videosu için buton üst sayfada olduğundan üst sayfa videonun
+  // çerçevesini belirteciyle (`frame`) bildirir.
+  const frame = () => frameVideo(sender.tab?.id, message.frame) ?? { frameId: sender.frameId ?? 0, url: sender.url };
   const handlers = {
     // state: "connected", "offline" (kurulu ama kapalı), "install" (uygulama yok) ya da "unsupported" (macOS ve
     // Windows dışı sistem); sayfadaki menü buna göre "açın" ya da "kurun" der.
@@ -222,25 +228,41 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     // adresleri, süresi) gönderir; sekmede biriken akışlardan yalnızca o videonunkiler döner.
     "streams": async () => {
       const streams = await tabStreams(message.tabId ?? sender.tab?.id);
-      const direct = message.direct;
-      if (direct?.url && /^https?:/i.test(direct.url) && !streams.some((s) => s.url === direct.url)) {
-        streams.push({ kind: direct.kind, url: direct.url, extension: direct.extension });
-      }
+      const direct = directInfo(message.direct, frame().url);
+      if (direct && !streams.some((s) => s.url === direct.url)) streams.push(direct);
       return choicesForVideo(streamChoices(streams), message.video ?? null);
     },
     // Videonun adı: oynatıcının çerçevesinin bilgileri (`meta`), üst sayfanınkiler ve sekmenin başlığı.
     "page-title": async () => resolveVideoTitle({
-      tabId: message.tabId ?? sender.tab?.id, frameId: message.tabId ? 0 : sender.frameId ?? 0,
+      tabId: message.tabId ?? sender.tab?.id, frameId: message.tabId ? 0 : frame().frameId,
       meta: message.meta ?? null, tabTitle: message.tabTitle ?? sender.tab?.title, pageUrl: sender.tab?.url ?? message.pageUrl,
     }),
+    // Gömülü oynatıcıdaki fare videonun üzerinde: çerçeve kendini bir belirteçle kaydeder (videos.js).
+    "frame-hover": async () => rememberFrameVideo(sender, message.token),
+    // Üst sayfadaki buton tıklandı: videonun bilgileri (kimliği, doğrudan adresi, sayfa bilgileri) çerçevesinden.
+    "frame-video": async () => {
+      const found = frameVideo(sender.tab?.id, message.frame);
+      if (!found) return null;
+      try {
+        return await chrome.tabs.sendMessage(sender.tab.id, { type: "kd-frame-video", token: message.frame },
+          { frameId: found.frameId }) ?? null;
+      } catch {
+        return null;
+      }
+    },
     "stream-download": async () => {
+      const { frameId, url: frameUrl } = frame();
       const title = message.title ?? await resolveVideoTitle({
-        tabId: sender.tab?.id, frameId: sender.frameId ?? 0, meta: message.meta ?? null,
+        tabId: sender.tab?.id, frameId, meta: message.meta ?? null,
         tabTitle: sender.tab?.title ?? message.pageTitle, pageUrl: sender.tab?.url ?? message.pageUrl,
       });
-      // Gömülü oynatıcıdaki (iframe) videonun sunucusu genelde oynatıcının adresini referrer bekliyor.
-      const ok = await sendStream(message.stream, {
-        pageUrl: sender.url ?? sender.tab?.url ?? message.pageUrl,
+      // Akış yakalanırken tarayıcının gönderdiği Referer/Origin kayıtlı akıştan alınır (sayfadan gelen mesaja
+      // güvenilmez); yoksa gömülü oynatıcının (iframe) adresi referrer olur, sunucular genelde onu bekliyor.
+      const stored = (await tabStreams(sender.tab?.id)).find((s) => s.url === message.stream?.url);
+      const stream = stored ? streamInfo(stored) : directInfo(message.stream, frameUrl);
+      if (!stream) return false;
+      const ok = await sendStream(stream, {
+        pageUrl: frameUrl ?? sender.tab?.url ?? message.pageUrl,
         title,
         quality: message.quality,
         height: message.height,
@@ -255,6 +277,36 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   handler().then(sendResponse, () => sendResponse(null));
   return true; // Cevap asenkron.
 });
+
+// Oynatıcının doğrudan oynattığı (yakalanmamış) adres: yalnızca http(s), bilinen türler.
+function directInfo(stream, documentUrl) {
+  if (!stream?.url || !/^https?:/i.test(stream.url) || !["hls", "dash", "file"].includes(stream.kind)) return null;
+  const info = { kind: stream.kind, url: stream.url };
+  if (stream.kind === "file") info.extension = /^[a-z0-9]{2,4}$/i.test(stream.extension ?? "") ? stream.extension : "mp4";
+  if (/^https?:/i.test(documentUrl ?? "")) info.documentUrl = documentUrl;
+  return info;
+}
+
+// --- Gömülü oynatıcılar (iframe) -----------------------------------------------------------------
+// Başka bir siteden gömülen oynatıcının videosunun butonu ve menüsü üst sayfada açılır (iframe'in içinde
+// kesilmesin). Çerçeve fare videonun üzerindeyken kendini bir belirteçle kaydeder; üst sayfa bu belirteçle
+// videonun bilgilerini çerçeveden ister, indirmede referrer olarak da çerçevenin adresi kullanılır. Hizmet
+// çalışanı yeniden başlarsa kayıt kaybolur; çerçeve her yeni üzerine gelişte yeniden kaydeder.
+const frameVideos = new Map();
+const frameKey = (tabId, token) => `${tabId}:${token}`;
+
+function rememberFrameVideo(sender, token) {
+  if (!sender.tab || !sender.frameId || typeof token !== "string" || !/^[\w-]{8,64}$/.test(token)) return false;
+  frameVideos.delete(frameKey(sender.tab.id, token));
+  frameVideos.set(frameKey(sender.tab.id, token), { frameId: sender.frameId, url: sender.url });
+  if (frameVideos.size > 200) frameVideos.delete(frameVideos.keys().next().value);
+  return true;
+}
+
+function frameVideo(tabId, token) {
+  if (tabId === undefined || typeof token !== "string") return null;
+  return frameVideos.get(frameKey(tabId, token)) ?? null;
+}
 
 // İçerik betiğinden gelen magnet tıklamaları; cevap false ise sayfa linki normal şekilde açar.
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
@@ -313,7 +365,7 @@ const inspected = new Set();
 
 // Liste olabilecek bir yanıtın içeriği okunur. Önce eklentinin kendisi ister; sunucu reddederse (referrer ya
 // da çerez bekleyen sunucular) videonun oynadığı çerçeve, oynatıcının yaptığı gibi ister.
-async function inspectStream(details, stream) {
+async function inspectStream(details, stream, request) {
   const key = `${details.tabId} ${details.url}`;
   if (inspected.has(key)) return;
   if (inspected.size > 2000) inspected.clear();
@@ -322,11 +374,48 @@ async function inspectStream(details, stream) {
   const playlist = text ? parsePlaylist(text, details.url) : null;
   if (!playlist) {
     // Okunamayan .m3u8 yine de listelenir (eskisi gibi); türü belli olmayan yanıt ise video değildi.
-    if (stream) rememberStream(details.tabId, { ...stream, url: details.url, time: Date.now() });
+    if (stream) rememberStream(details.tabId, { ...stream, ...request, url: details.url, time: Date.now() });
     return;
   }
   const kept = playlist.type === "master" ? playlist : { type: "media", duration: playlist.duration };
-  rememberStream(details.tabId, { kind: "hls", url: details.url, time: Date.now(), playlist: kept });
+  const found = { kind: "hls", ...request, url: details.url, time: Date.now(), playlist: kept };
+  rememberStream(details.tabId, playlist.drm ? { ...found, drm: true } : found);
+}
+
+// DASH manifestosu: DRM'li mi diye içeriğine bakılır (bir kez).
+async function inspectManifest(details, stream, request) {
+  const key = `${details.tabId} ${details.url}`;
+  if (inspected.has(key)) return;
+  if (inspected.size > 2000) inspected.clear();
+  inspected.add(key);
+  let drm = false;
+  try {
+    const response = await fetch(details.url, { credentials: "include", signal: AbortSignal.timeout(5000) });
+    if (response.ok && !(Number(response.headers.get("content-length")) > MAX_PLAYLIST_BYTES)) {
+      drm = isProtectedManifest(await response.text());
+    }
+  } catch {
+    drm = false; // Okunamadı; yine de listelenir.
+  }
+  const found = { ...stream, ...request, url: details.url, time: Date.now() };
+  rememberStream(details.tabId, drm ? { ...found, drm: true } : found);
+}
+
+// Tarayıcının akışı isterken gönderdiği Referer ve Origin (istek kimliğine göre, yanıt gelene kadar). Sunucular
+// videoyu çoğu zaman yalnızca oynatıcıdan gelmiş gibi görünen isteklere veriyor; uygulama aynılarını gönderir.
+// Referer ve Origin Chrome'da yalnızca "extraHeaders" ile görünüyor.
+const sentHeaders = new Map();
+
+function requestInfo(details) {
+  const sent = sentHeaders.get(details.requestId);
+  sentHeaders.delete(details.requestId);
+  const info = {};
+  if (sent?.referer) info.referer = sent.referer;
+  if (sent?.origin) info.origin = sent.origin;
+  if (sent) info.captured = true;
+  // İsteği yapan belge: gömülü oynatıcıda (iframe) oynatıcının sayfası.
+  if (/^https?:/i.test(details.documentUrl ?? "")) info.documentUrl = details.documentUrl;
+  return info;
 }
 
 async function playlistText(url) {
@@ -371,18 +460,41 @@ async function moveStreams(addedTabId, removedTabId) {
   await showStreamCount(addedTabId, streams.length);
 }
 
-chrome.webRequest.onHeadersReceived.addListener(
+const STREAM_FILTER = { urls: ["http://*/*", "https://*/*"], types: ["media", "xmlhttprequest", "other"] };
+
+chrome.webRequest.onSendHeaders.addListener(
   (details) => {
     if (details.tabId < 0) return;
-    if (details.statusCode >= 400) return;
+    const header = (name) => details.requestHeaders?.find((h) => h.name.toLowerCase() === name)?.value ?? "";
+    sentHeaders.set(details.requestId, { referer: header("referer"), origin: header("origin") });
+    // Yanıtı hiç gelmeyen (iptal edilen) isteklerin kayıtları birikmesin.
+    if (sentHeaders.size > 500) sentHeaders.delete(sentHeaders.keys().next().value);
+  },
+  STREAM_FILTER,
+  ["requestHeaders", "extraHeaders"],
+);
+
+chrome.webRequest.onHeadersReceived.addListener(
+  (details) => {
+    if (details.tabId < 0 || details.statusCode >= 400) {
+      sentHeaders.delete(details.requestId);
+      return;
+    }
     const stream = classifyStream(details.url, details.responseHeaders);
-    if (stream?.kind === "hls" || (!stream && mightBePlaylist(details.url, details.responseHeaders))) {
-      inspectStream(details, stream);
+    const maybe = !stream && mightBePlaylist(details.url, details.responseHeaders);
+    // Yönlendirmede istek aynı kimlikle sürüyor; başlıklar asıl yanıta kalsın.
+    const request = details.statusCode >= 300 && details.statusCode < 400 ? {} : stream || maybe ? requestInfo(details) : null;
+    if (!request) {
+      sentHeaders.delete(details.requestId);
+    } else if (stream?.kind === "hls" || maybe) {
+      inspectStream(details, stream, request);
+    } else if (stream?.kind === "dash") {
+      inspectManifest(details, stream, request);
     } else if (stream) {
-      rememberStream(details.tabId, { ...stream, url: details.url, time: Date.now() });
+      rememberStream(details.tabId, { ...stream, ...request, url: details.url, time: Date.now() });
     }
   },
-  { urls: ["http://*/*", "https://*/*"], types: ["media", "xmlhttprequest", "other"] },
+  STREAM_FILTER,
   ["responseHeaders"],
 );
 

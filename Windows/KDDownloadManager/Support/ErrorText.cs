@@ -38,6 +38,7 @@ public static partial class ErrorText
         (string[] needles, string text)[] rules =
         [
             (["No space left", "There is not enough space"], DiskFull(null)),
+            (["DRM protected"], L.T("Video DRM ile korunuyor; indirilemez")),
             (["Unsupported URL"], L.T("Bu sayfada indirilebilir video bulunamadı")),
             (["Private video"], L.T("Video gizli; yalnızca sahibi izleyebilir")),
             (["members-only", "Join this channel"], L.T("Video yalnızca kanal üyelerine açık")),
@@ -50,6 +51,11 @@ public static partial class ErrorText
               "Connection refused", "Network is unreachable", "No connection could be made"], L.T("Siteye bağlanılamadı; internet bağlantınızı kontrol edin")),
             (["timed out"], L.T("Bağlantı zaman aşımına uğradı")),
         ];
+        // The server answered and refused ("Unable to download webpage: HTTP Error 403"): not a connection problem; show the
+        // code (stream servers that want a Referer/Origin refuse like this).
+        if (!message.Contains("DRM protected", StringComparison.OrdinalIgnoreCase) && message.Contains("HTTP Error")
+            && HttpStatus(message) is { } refused)
+            return Http(refused);
         foreach (var (needles, text) in rules)
             if (needles.Any(n => message.Contains(n, StringComparison.OrdinalIgnoreCase))) return text;
         if (HttpStatus(message) is { } status) return Http(status);

@@ -279,15 +279,34 @@ export async function resolveVideoTitle({ tabId, frameId = 0, meta = null, tabTi
   return host ? `${host} ${t("videoFallbackTitle")}` : t("videoFallbackTitle");
 }
 
+// Akış isteklerinin Referer ve Origin'i: tarayıcının o akışı isterken gönderdikleri (yakalandıysa) aynen; yoksa
+// akışı isteyen çerçevenin (gömülü oynatıcı) ya da sayfanın adresi. Origin yakalanmadıysa ve liste/manifesto başka
+// bir siteden geliyorsa oynatıcının kökeni: oynatıcılar listeleri CORS ile istiyor, tarayıcı da Origin gönderiyor.
+export function streamHeaders(stream, pageUrl) {
+  const referrer = stream.referer || stream.documentUrl || pageUrl || null;
+  let origin = /^https?:\/\/[^/\s]+$/i.test(stream.origin ?? "") ? stream.origin : null;
+  if (!origin && !stream.captured && referrer && stream.kind !== "file") {
+    try {
+      const from = new URL(referrer).origin;
+      if (from !== new URL(stream.url).origin && /^https?:/.test(from)) origin = from;
+    } catch {
+      origin = null;
+    }
+  }
+  return { referrer, origin };
+}
+
 // Yakalanan akışı uygulamaya gönderir: HLS/DASH yt-dlp ile, doğrudan dosya parçalı aria2 ile iner.
 // HLS ana listesinde `height` seçilen kalitenin yüksekliği, `audio` seçilen ses parçası ({ name, language }).
 export async function sendStream(stream, { pageUrl, title, quality, height, audio } = {}) {
+  const { referrer, origin } = streamHeaders(stream, pageUrl);
   const request = await describe(stream.url, {
-    referrer: pageUrl,
+    referrer,
     video: stream.kind !== "file",
     quality,
     saveAs: streamSaveAs(stream, title),
   });
+  if (origin) request.origin = origin;
   if (Number.isInteger(height) && height > 0) request.height = height;
   if (audio && (audio.name || audio.language)) {
     request.audioTrack = { name: audio.name ?? "", language: audio.language ?? "" };

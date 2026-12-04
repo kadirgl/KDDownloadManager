@@ -3302,6 +3302,16 @@
         }
       }
     },
+    "Video DRM ile korunuyor; indirilemez": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This video is DRM-protected and can't be downloaded"
+          }
+        }
+      }
+    },
     "Video gizli; yalnızca sahibi izleyebilir": {
       "localizations": {
         "en": {

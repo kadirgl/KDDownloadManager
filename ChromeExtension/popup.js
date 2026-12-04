@@ -200,6 +200,12 @@ async function showStreams(tab) {
   };
   const rows = [];
   choices.forEach((choice, index) => {
+    if (choice.drm) {
+      // DRM'li video (Widevine, FairPlay, PlayReady ya da SAMPLE-AES): indirme seçeneği sunulmaz.
+      const detail = [streamLabel(choice.stream).kind, formatDuration(choice.duration), t("drmProtected")].filter(Boolean);
+      rows.push(element("p", "subheading", detail.join(" · ")));
+      return;
+    }
     if (!choice.qualities.length) {
       const label = streamLabel(choice.stream);
       const detail = formatDuration(choice.duration) || label.name;

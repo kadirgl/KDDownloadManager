@@ -36,6 +36,7 @@ public sealed class DownloadArchive(string path)
         public string? Error { get; set; }
         public string? Destination { get; set; }
         public string? Referrer { get; set; }
+        public string? Origin { get; set; }
         public string? UserAgent { get; set; }
         public VideoQuality? Quality { get; set; }
         public bool? Video { get; set; }
@@ -97,6 +98,7 @@ public sealed class DownloadArchive(string path)
             SpeedLimit = r.SpeedLimit,
             Destination = r.Destination,
             Referrer = r.Referrer,
+            Origin = DownloadRequest.ValidOrigin(r.Origin),
             UserAgent = r.UserAgent,
             Quality = r.Quality ?? VideoQuality.Auto,
             VideoHeight = r.VideoHeight,
@@ -123,6 +125,7 @@ public sealed class DownloadArchive(string path)
         Error = item.Status.Kind == StatusKind.Failed ? item.Status.Message : null,
         Destination = item.Destination,
         Referrer = item.Referrer,
+        Origin = item.Origin,
         UserAgent = item.UserAgent,
         Quality = item.Quality == VideoQuality.Auto ? null : item.Quality,
         Video = item.Source == DownloadSource.Video && DownloadSources.Detect(item.Url) != DownloadSource.Video ? true : null,

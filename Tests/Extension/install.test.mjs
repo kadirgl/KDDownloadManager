@@ -65,7 +65,7 @@ globalThis.chrome = {
   action: { setBadgeBackgroundColor: async () => {}, setBadgeText: async () => {} },
   cookies: { getAll: async () => [] },
   downloads: { onCreated: event("downloads.onCreated"), onChanged: event("downloads.onChanged") },
-  webRequest: { onHeadersReceived: event("webRequest.onHeadersReceived") },
+  webRequest: { onSendHeaders: event("webRequest.onSendHeaders"), onHeadersReceived: event("webRequest.onHeadersReceived") },
 };
 
 const asset = (name) => ({ name, browser_download_url: `https://github.com/kadirgl/KDDownloadManager/releases/download/v/${name}` });

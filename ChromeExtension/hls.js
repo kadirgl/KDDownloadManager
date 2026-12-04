@@ -57,10 +57,27 @@ function resolve(uri, base) {
   }
 }
 
-// Liste içeriği → ana liste ya da medya listesi; HLS değilse null.
+// Bir #EXT-X-KEY / #EXT-X-SESSION-KEY satırının öznitelikleri DRM mi gösteriyor. Standart HLS şifrelemesi
+// (METHOD=AES-128, anahtar düz bir adresten) DRM değildir: yt-dlp anahtarı indirip parçaları kendisi çözer.
+// SAMPLE-AES (FairPlay'in ve Widevine'ın HLS'teki yöntemi), anahtarı bir DRM sisteminden isteyen KEYFORMAT'lar
+// (Widevine, PlayReady, FairPlay) ve "skd://" anahtarları korumalıdır; bunlar indirilemez.
+export function isProtectedKey(attributes) {
+  const method = String(attributes.METHOD ?? "").toUpperCase();
+  if (!method || method === "NONE") return false;
+  if (method !== "AES-128") return true;
+  const format = String(attributes.KEYFORMAT ?? "identity").toLowerCase();
+  return format !== "identity" || /^skd:/i.test(attributes.URI ?? "");
+}
+
+// DASH manifestosu DRM'li mi: <ContentProtection> içeren her MPD şifreli (CENC); yt-dlp bunları indiremiyor.
+export function isProtectedManifest(text) {
+  return typeof text === "string" && /<(?:\w+:)?ContentProtection\b/.test(text);
+}
+
+// Liste içeriği → ana liste ya da medya listesi; HLS değilse null. `drm`: liste DRM'li bir anahtar gösteriyor.
 //   master: { type: "master", variants: [{ url, bandwidth, width, height, codecs, audio }],
-//             audio: [{ url, group, name, language, default }], subtitles: [{ url, name, language }] }
-//   media:  { type: "media", duration, segments }
+//             audio: [{ url, group, name, language, default }], subtitles: [{ url, name, language }], drm }
+//   media:  { type: "media", duration, segments, drm }
 export function parsePlaylist(text, baseUrl) {
   if (!isPlaylistText(text)) return null;
   const lines = text.replace(/^﻿/, "").split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
@@ -70,8 +87,12 @@ export function parsePlaylist(text, baseUrl) {
   let duration = 0;
   let segments = 0;
   let pending = null;
+  let drm = false;
   for (const line of lines) {
-    if (line.startsWith("#EXT-X-STREAM-INF:")) {
+    const key = line.match(/^#EXT-X-(?:SESSION-)?KEY:(.*)$/);
+    if (key) {
+      drm ||= isProtectedKey(parseAttributes(key[1]));
+    } else if (line.startsWith("#EXT-X-STREAM-INF:")) {
       pending = parseAttributes(line.slice("#EXT-X-STREAM-INF:".length));
     } else if (line.startsWith("#EXT-X-MEDIA:")) {
       const media = parseAttributes(line.slice("#EXT-X-MEDIA:".length));
@@ -101,8 +122,8 @@ export function parsePlaylist(text, baseUrl) {
       pending = null;
     }
   }
-  if (variants.length) return { type: "master", variants, audio, subtitles };
-  return { type: "media", duration: Math.round(duration), segments };
+  if (variants.length) return { type: "master", variants, audio, subtitles, drm };
+  return { type: "media", duration: Math.round(duration), segments, drm };
 }
 
 // Ana listenin gösterdiği bütün alt listeler (kaliteler, ses, altyazı).
@@ -111,30 +132,38 @@ export function childUrls(playlist) {
   return [...playlist.variants, ...playlist.audio, ...playlist.subtitles].map((p) => p.url).filter(Boolean);
 }
 
+// Akış DRM'li mi: kendi listesi ya da (ana listeyse) alt listelerinden biri DRM'li bir anahtar gösterdi.
+const isDrm = (stream) => Boolean(stream?.drm || stream?.playlist?.drm);
+
 // Sayfada yakalanan akışlar → menüde gösterilecekler: ana listelerin alt listeleri çıkarılır, ana listeler
-// öne alınır. Alt listelerden öğrenilen süre ana listeye taşınır (boyut tahmini için).
+// öne alınır. Alt listelerden öğrenilen süre ve DRM bilgisi ana listeye taşınır (anahtar çoğu zaman alt listede).
 export function groupStreams(streams) {
   const masters = streams.filter((s) => s.playlist?.type === "master");
   const children = new Map();
   for (const master of masters) for (const url of childUrls(master.playlist)) children.set(url, master);
   const durations = new Map();
+  const protectedOwners = new Set();
   for (const stream of streams) {
     const owner = children.get(stream.url);
-    if (owner && stream.playlist?.type === "media" && stream.playlist.duration && !durations.has(owner.url)) {
+    if (!owner) continue;
+    if (stream.playlist?.type === "media" && stream.playlist.duration && !durations.has(owner.url)) {
       durations.set(owner.url, stream.playlist.duration);
     }
+    if (isDrm(stream)) protectedOwners.add(owner.url);
   }
   const visible = streams.filter((s) => !children.has(s.url));
   const ordered = [...visible.filter((s) => s.playlist?.type === "master"), ...visible.filter((s) => s.playlist?.type !== "master")];
   return ordered.map((s) => {
     const duration = durations.get(s.url) ?? s.duration;
-    return duration && !s.duration ? { ...s, duration } : s;
+    let result = duration && !s.duration ? { ...s, duration } : s;
+    if (protectedOwners.has(s.url) && !result.drm) result = { ...result, drm: true };
+    return result;
   });
 }
 
 // Yakalanan bir akışı sekmenin listesine ekler; liste değişmediyse null. Bir ana listenin alt listesi ayrı
-// video olarak eklenmez (yalnızca süresi ana listeye geçer); ana liste gelince önceden eklenmiş alt listeleri
-// çıkarılır. Aynı adres önce türü belli olmadan, sonra içeriği okunarak gelebilir.
+// video olarak eklenmez (yalnızca süresi ve DRM bilgisi ana listeye geçer); ana liste gelince önceden eklenmiş alt
+// listeleri çıkarılır. Aynı adres önce türü belli olmadan, sonra içeriği okunarak gelebilir.
 export function addStream(streams, stream, limit = 15) {
   let list = [...streams];
   const known = list.find((s) => s.url === stream.url);
@@ -144,14 +173,19 @@ export function addStream(streams, stream, limit = 15) {
   }
   const owner = list.find((s) => s.playlist?.type === "master" && childUrls(s.playlist).includes(stream.url));
   if (owner) {
-    if (owner.duration || !stream.playlist?.duration) return null;
-    return list.map((s) => (s === owner ? { ...s, duration: stream.playlist.duration } : s));
+    const patch = {};
+    if (!owner.duration && stream.playlist?.duration) patch.duration = stream.playlist.duration;
+    if (!owner.drm && isDrm(stream)) patch.drm = true;
+    if (!Object.keys(patch).length) return null;
+    return list.map((s) => (s === owner ? { ...s, ...patch } : s));
   }
   let added = stream;
   if (stream.playlist?.type === "master") {
     const children = new Set(childUrls(stream.playlist));
-    const duration = list.find((s) => children.has(s.url) && s.playlist?.duration)?.playlist.duration;
-    if (duration && !stream.duration) added = { ...stream, duration };
+    const known = list.filter((s) => children.has(s.url));
+    const duration = known.find((s) => s.playlist?.duration)?.playlist.duration;
+    if (duration && !stream.duration) added = { ...added, duration };
+    if (!isDrm(added) && known.some(isDrm)) added = { ...added, drm: true };
     list = list.filter((s) => !children.has(s.url));
   }
   return [added, ...list].slice(0, limit);
@@ -207,16 +241,28 @@ export function audioTracks(playlist) {
   return tracks;
 }
 
-// Menüde gösterilecek videolar: her biri `stream` (indirme isteğine giden kısa bilgi: tür, adres, uzantı,
-// boyut), varsa süre, ana listeyse kalite satırları ve ses parçaları.
+// Akışın indirme isteğine giden kısa bilgisi: tür, adres, uzantı, boyut ve tarayıcının o akışı isterken gönderdiği
+// Referer ve Origin ile isteği yapan çerçevenin (gömülü oynatıcı) adresi; sunucular videoyu çoğu zaman ancak
+// oynatıcıdan gelmiş gibi görünen isteklere veriyor.
+export function streamInfo(stream) {
+  const info = { kind: stream.kind, url: stream.url };
+  for (const key of ["extension", "size", "referer", "origin", "documentUrl", "captured"]) {
+    if (stream[key]) info[key] = stream[key];
+  }
+  return info;
+}
+
+// Menüde gösterilecek videolar: her biri `stream` (streamInfo), varsa süre, ana listeyse kalite satırları ve ses
+// parçaları; DRM'liyse `drm` (menü indirme yerine "korumalı" der).
 export function streamChoices(streams) {
   return groupStreams(streams).map((stream) => {
     const duration = stream.duration ?? stream.playlist?.duration ?? null;
     return {
-      stream: { kind: stream.kind, url: stream.url, extension: stream.extension, size: stream.size },
+      stream: streamInfo(stream),
       duration,
       qualities: masterQualities(stream.playlist, duration),
       audio: audioTracks(stream.playlist),
+      drm: isDrm(stream),
     };
   });
 }
@@ -264,7 +310,12 @@ function uniqueChoices(choices) {
     if (!known) {
       byPath.set(key, choice);
     } else if (!known.duration && choice.duration) {
-      byPath.set(key, { ...known, duration: choice.duration, qualities: known.qualities.length ? known.qualities : choice.qualities });
+      byPath.set(key, {
+        ...known, duration: choice.duration, qualities: known.qualities.length ? known.qualities : choice.qualities,
+        drm: known.drm || choice.drm,
+      });
+    } else if (choice.drm && !known.drm) {
+      byPath.set(key, { ...known, drm: true });
     }
   }
   return [...byPath.values()];

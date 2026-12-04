@@ -143,9 +143,40 @@ struct ErrorTextTests {
          "Sunucu erişime izin vermedi (403); bağlantının süresi dolmuş olabilir"),
         ("ERROR: Postprocessing: Conversion failed!", "Video birleştirilemedi (ffmpeg)"),
         ("ERROR: Requested format is not available", "İstenen kalite bu videoda yok; Otomatik'i deneyin"),
+        ("[generic] master: This video is DRM protected", "Video DRM ile korunuyor; indirilemez"),
+        // SAMPLE-AES / Widevine: yt-dlp işi ffmpeg'e bırakıyor, motor uyarıyı görünce iletiyi "DRM protected" yapıyor.
+        ("DRM protected: ffmpeg exited with code 183", "Video DRM ile korunuyor; indirilemez"),
+        ("ERROR: [generic] index: Unable to download webpage: HTTP Error 403: Forbidden (caused by <HTTPError 403: Forbidden>)",
+         "Sunucu erişime izin vermedi (403); bağlantının süresi dolmuş olabilir"),
+        ("ERROR: [generic] x: Unable to download webpage: <urlopen error [Errno 8] nodename nor servname provided>",
+         "Siteye bağlanılamadı; internet bağlantınızı kontrol edin"),
     ])
     func ytDlp(message: String, text: String) {
         #expect(ErrorText.ytDlp(message, exitCode: 1) == text)
+    }
+
+    @Test("yt-dlp'nin DRM uyarıları tanınır; canlı yayın ve sıradan uyarılar DRM sayılmaz")
+    func drmWarnings() {
+        #expect(YtDlpEngine.indicatesDRM("WARNING: Unsupported features have been detected; extraction will be delegated to ffmpeg"))
+        #expect(YtDlpEngine.indicatesDRM("WARNING: [generic] This format is DRM protected; Try selecting another format"))
+        #expect(YtDlpEngine.indicatesDRM("ERROR: [generic] fp: This video is DRM protected"))
+        #expect(!YtDlpEngine.indicatesDRM("WARNING: [generic] Falling back on generic information extractor"))
+        #expect(!YtDlpEngine.indicatesDRM("WARNING: Live streams are not supported by the native downloader"))
+    }
+
+    @Test("Eklentinin gönderdiği Origin: yalnızca şema + ana makine (+ port)", arguments: [
+        ("https://player.test", "https://player.test"),
+        ("http://localhost:8080", "http://localhost:8080"),
+        ("http://[::1]:8080", "http://[::1]:8080"),
+        ("https://player.test/embed", nil),
+        ("https://player.test\\r\\nX-Evil: 1", nil),
+        ("javascript:alert(1)", nil),
+        ("null", nil),
+    ] as [(String, String?)])
+    func origin(value: String, expected: String?) throws {
+        let json = #"[{"url": "https://cdn.test/a.m3u8", "origin": "\#(value)"}]"#
+        let request = try #require(try JSONDecoder().decode([DownloadRequest].self, from: Data(json.utf8)).first)
+        #expect(request.origin == expected)
     }
 
     @Test("yt-dlp: tanınmayan hatada site öneki atılır")

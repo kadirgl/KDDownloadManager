@@ -168,13 +168,18 @@ public sealed partial class YtDlpEngine : IDownloadEngine
         jobs[item.Id] = job;
         item.SetStatus(DownloadStatus.Downloading);
 
-        // The error is on stderr as "ERROR: ..."; keep the last one.
+        // The error is on stderr as "ERROR: ..."; keep the last one. For DRM streams yt-dlp does not always say "DRM"
+        // (SAMPLE-AES, Widevine: it hands over to ffmpeg, which fails with a meaningless code); its warnings tell.
         var lastError = Task.Run(async () =>
         {
             string? last = null;
+            var drm = false;
             while (await process.StandardError.ReadLineAsync() is { } line)
+            {
                 if (line.StartsWith("ERROR:")) last = line["ERROR:".Length..].Trim();
-            return last;
+                drm |= IndicatesDrm(line);
+            }
+            return drm && !(last != null && IndicatesDrm(last)) ? "DRM protected: " + last : last;
         });
         while (await process.StandardOutput.ReadLineAsync() is { } line)
         {
@@ -240,6 +245,14 @@ public sealed partial class YtDlpEngine : IDownloadEngine
         finally { LaunchNext(); }
     }
 
+    /// <summary>
+    /// yt-dlp's warnings for DRM streams (or encryption it cannot download): "DRM protected" for FairPlay/PlayReady/Widevine,
+    /// "Unsupported features have been detected" for non-standard encryption such as SAMPLE-AES (only #EXT-X-KEY methods
+    /// other than AES-128 raise it; live streams get a different warning).
+    /// </summary>
+    public static bool IndicatesDrm(string line) =>
+        line.Contains("DRM protected", StringComparison.OrdinalIgnoreCase) || line.Contains("Unsupported features have been detected");
+
     static bool IsBotCheck(string message)
     {
         var lower = message.ToLowerInvariant();
@@ -281,6 +294,9 @@ public sealed partial class YtDlpEngine : IDownloadEngine
         if (!DownloadSources.IsKnownVideoSite(item.Url))
         {
             if (item.Referrer != null) arguments.AddRange(["--referer", item.Referrer]);
+            // A player embedded from another site: its server hands out the playlist, key and segments only with the
+            // player's Origin. yt-dlp adds the header to every request (to aria2c too when segmented).
+            if (item.Origin != null) arguments.AddRange(["--add-header", "Origin:" + item.Origin]);
             if (item.UserAgent != null) arguments.AddRange(["--user-agent", item.UserAgent]);
         }
         var limits = new[] { item.SpeedLimit, globalLimit }.Where(l => l != null).Select(l => l!.Value).ToList();
@@ -477,8 +493,11 @@ public sealed partial class YtDlpEngine : IDownloadEngine
         if (!Directory.Exists(root)) return;
         foreach (var folder in Directory.GetDirectories(root))
         {
-            if (Guid.TryParse(Path.GetFileName(folder), out var id) && !keep.Contains(id))
-                try { Directory.Delete(folder, true); } catch { }
+            if (!Guid.TryParse(Path.GetFileName(folder), out var id)) continue;
+            // A paused download keeps its partial files; the cookie file should exist only while yt-dlp runs (a forced
+            // quit can leave it behind).
+            if (keep.Contains(id)) try { File.Delete(Path.Combine(folder, "cookies.txt")); } catch { }
+            else try { Directory.Delete(folder, true); } catch { }
         }
     }
 

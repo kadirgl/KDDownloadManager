@@ -233,5 +233,11 @@
   },
   "welcomeSource": {
     "message": "Kaynak kodu"
+  },
+  "drmProtected": {
+    "message": "DRM ile korunuyor; indirilemez"
+  },
+  "drmProtectedVideo": {
+    "message": "Bu video DRM ile korunuyor; indirilemez."
   }
 }

@@ -210,13 +210,19 @@ final class YtDlpEngine: DownloadEngine {
         jobs[item.id] = job
         item.setStatus(.downloading)
 
-        // Hata mesajı stderr'de "ERROR: ..." satırı olarak geliyor; sonuncusunu sakla.
+        // Hata mesajı stderr'de "ERROR: ..." satırı olarak geliyor; sonuncusunu sakla. DRM'li akışlarda yt-dlp her
+        // zaman "DRM" demiyor (SAMPLE-AES, Widevine: işi ffmpeg'e bırakıyor, ffmpeg de anlamsız bir kodla düşüyor);
+        // uyarılarından anlaşılır.
         let lastError = Task {
             var last: String?
-            for await line in errors.lines where line.hasPrefix("ERROR:") {
-                last = line.dropFirst("ERROR:".count).trimmingCharacters(in: .whitespaces)
+            var drm = false
+            for await line in errors.lines {
+                if line.hasPrefix("ERROR:") {
+                    last = line.dropFirst("ERROR:".count).trimmingCharacters(in: .whitespaces)
+                }
+                drm = drm || Self.indicatesDRM(line)
             }
-            return last
+            return drm && !(last.map(Self.indicatesDRM) ?? false) ? "DRM protected: " + (last ?? "") : last
         }
         Task {
             for await line in output.lines {
@@ -289,6 +295,13 @@ final class YtDlpEngine: DownloadEngine {
 
     // MARK: - yt-dlp çıktısı
 
+    /// yt-dlp'nin DRM'li (ya da indiremeyeceği biçimde şifreli) akış uyarıları: FairPlay/PlayReady/Widevine için
+    /// "DRM protected", SAMPLE-AES gibi standart dışı şifrelemede "Unsupported features have been detected" (bu uyarı
+    /// yalnızca METHOD=AES-128 dışındaki #EXT-X-KEY'lerde çıkıyor; canlı yayınlar başka bir uyarı veriyor).
+    nonisolated static func indicatesDRM(_ line: String) -> Bool {
+        line.localizedCaseInsensitiveContains("DRM protected") || line.contains("Unsupported features have been detected")
+    }
+
     /// "Sign in to confirm you’re not a bot", "Sign in to confirm your age" ve benzerleri;
     /// hepsi tarayıcı oturumunun çerezleriyle aşılıyor.
     private static func isBotCheck(_ message: String) -> Bool {
@@ -331,6 +344,9 @@ final class YtDlpEngine: DownloadEngine {
         if !DownloadSource.isKnownVideoSite(item.url) {
             // Diğer siteler videoyu genelde ancak sayfanın kendisinden gelmiş gibi görünen isteklere veriyor.
             if let referrer = item.referrer { arguments += ["--referer", referrer] }
+            // Başka siteden gömülen oynatıcının akışı: sunucu listeyi, anahtarı ve parçaları oynatıcının Origin'iyle veriyor.
+            // yt-dlp bu başlığı bütün isteklere (parçalı indirmede aria2c'ye de) ekliyor.
+            if let origin = item.origin { arguments += ["--add-header", "Origin:" + origin] }
             if let userAgent = item.userAgent { arguments += ["--user-agent", userAgent] }
         }
         let limits = [item.speedLimit, globalLimit].compactMap { $0 }
@@ -552,8 +568,10 @@ final class YtDlpEngine: DownloadEngine {
         let root = caches.appendingPathComponent("KDDownloadManager/yt-dlp", isDirectory: true)
         let folders = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
         for folder in folders {
-            guard let id = UUID(uuidString: folder.lastPathComponent), !ids.contains(id) else { continue }
-            try? FileManager.default.removeItem(at: folder)
+            guard let id = UUID(uuidString: folder.lastPathComponent) else { continue }
+            // Listede kalan (duraklatılmış) indirmenin klasöründe yarım parçalar kalır; çerez dosyası ise yalnızca süreç
+            // çalışırken durmalı (uygulama zorla kapandıysa silinmemiş olabilir).
+            try? FileManager.default.removeItem(at: ids.contains(id) ? folder.appendingPathComponent("cookies.txt") : folder)
         }
     }
 

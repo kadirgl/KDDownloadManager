@@ -36,6 +36,11 @@ public sealed class DownloadRequest
     public string Url { get; set; } = "";
     public string? Filename { get; set; }
     public string? Referrer { get; set; }
+    /// <summary>
+    /// The Origin the browser sent when it fetched the stream ("https://player.example"); servers of players embedded from
+    /// another site often hand out the playlist and segments only with it. Ignored unless it is scheme + host (+ port).
+    /// </summary>
+    public string? Origin { get; set; }
     public string? UserAgent { get; set; }
     public string? Cookies { get; set; }
     public VideoQuality? Quality { get; set; }
@@ -59,6 +64,10 @@ public sealed class DownloadRequest
         Quality = quality;
     }
 
+    /// <summary>"https://site.com" or "http://site.com:8080": no path, spaces or line breaks (it goes to yt-dlp and aria2 as a header).</summary>
+    public static string? ValidOrigin(string? value) =>
+        value is { Length: <= 300 } && System.Text.RegularExpressions.Regex.IsMatch(value, @"\Ahttps?://[A-Za-z0-9.\-\[\]:]+\z") ? value : null;
+
     /// <summary>Lenient parse of one entry of /add's "links" array; null if there is no url.</summary>
     public static DownloadRequest? FromJson(JsonElement e)
     {
@@ -79,6 +88,7 @@ public sealed class DownloadRequest
             FromBrowserDownload = Bool("fromBrowserDownload"),
             Mime = Str("mime"),
             SavePath = Str("savePath"),
+            Origin = ValidOrigin(Str("origin")),
         };
         if (e.TryGetProperty("height", out var height) && height.ValueKind == JsonValueKind.Number
             && height.TryGetInt32(out var h) && h is > 0 and <= 8640)

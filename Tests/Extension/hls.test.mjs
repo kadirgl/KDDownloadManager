@@ -115,7 +115,7 @@ test("menüde tek video: alt listeler (tek kalite, yalnızca ses, altyazı) ayr�
     { name: "Türkçe Dublaj", language: "tr", default: true },
     { name: "Original", language: "en", default: false },
   ]);
-  assert.deepEqual(choice.stream, { kind: "hls", url: `${base}/film/master.txt`, extension: undefined, size: undefined });
+  assert.deepEqual(choice.stream, { kind: "hls", url: `${base}/film/master.txt` });
 });
 
 test("alt listeler ana listeden önce okunursa ana liste gelince çıkarılır", async () => {
@@ -281,4 +281,55 @@ test("bildirim sayısı (\"(5) …\") başlıktan atılır; X'in oynatıcı etik
   // Gönderinin kendi metni (tweet, Reddit başlığı) sayfanın başlığından önce gelir, olduğu gibi.
   const post = { host: "x.com", title: "(5) Home / X", postTitle: "Kadir - İstanbul'da kar: Boğaz | 3 Aralık" };
   assert.equal(hls.videoTitle(post), "Kadir - İstanbul'da kar: Boğaz | 3 Aralık");
+});
+
+// --- DRM ve şifreleme -----------------------------------------------------------------------------
+
+const keyed = (key) => `#EXTM3U\n#EXT-X-TARGETDURATION:6\n${key}\n#EXTINF:6,\nseg0.jpg\n#EXTINF:6,\nseg1\n#EXT-X-ENDLIST\n`;
+
+test("standart AES-128 (düz anahtar adresi) DRM sayılmaz; SAMPLE-AES, Widevine, PlayReady, FairPlay sayılır", () => {
+  const drm = (key) => hls.parsePlaylist(keyed(key), "https://cdn.test/v/index.txt").drm;
+  assert.equal(drm('#EXT-X-KEY:METHOD=AES-128,URI="https://cdn.test/key.bin",IV=0x0000000000000000000000000000000A'), false);
+  assert.equal(drm('#EXT-X-KEY:METHOD=AES-128,URI="k/key",KEYFORMAT="identity"'), false);
+  assert.equal(drm("#EXT-X-KEY:METHOD=NONE"), false);
+  assert.equal(drm('#EXT-X-KEY:METHOD=SAMPLE-AES,URI="k/key"'), true);
+  assert.equal(drm('#EXT-X-KEY:METHOD=SAMPLE-AES-CTR,URI="data:text/plain;base64,AAAA",KEYFORMAT="urn:uuid:edef8ba9-79d6-4ace-a3c8-27dcd51d21ed"'), true);
+  assert.equal(drm('#EXT-X-KEY:METHOD=SAMPLE-AES,URI="skd://abc",KEYFORMAT="com.apple.streamingkeydelivery"'), true);
+  assert.equal(drm('#EXT-X-KEY:METHOD=AES-128,URI="skd://abc"'), true);
+  assert.equal(drm('#EXT-X-SESSION-KEY:METHOD=SAMPLE-AES,URI="x",KEYFORMAT="com.microsoft.playready"'), true);
+  // Uzantısız ve ".jpg" adlı parçalar da sayılır.
+  assert.equal(hls.parsePlaylist(keyed("#EXT-X-KEY:METHOD=NONE"), "https://cdn.test/v/index.txt").segments, 2);
+});
+
+test("DRM bilgisi alt listeden ana listeye geçer; menüde DRM'li video işaretli", () => {
+  const master = { kind: "hls", url: base + "/film/master.txt", playlist: hls.parsePlaylist(MASTER, base + "/film/master.txt") };
+  const child = { kind: "hls", url: base + "/film/sublist_1.txt", playlist: { type: "media", duration: 600, drm: true }, drm: true };
+  // Ana liste önce, alt liste sonra.
+  let streams = hls.addStream([], master);
+  streams = hls.addStream(streams, child);
+  assert.equal(streams.length, 1);
+  assert.equal(streams[0].drm, true);
+  assert.equal(hls.streamChoices(streams)[0].drm, true);
+  // Alt liste önce, ana liste sonra.
+  const reversed = hls.addStream(hls.addStream([], child), master);
+  assert.equal(reversed.length, 1);
+  assert.equal(hls.streamChoices(reversed)[0].drm, true);
+  // Şifresiz video işaretsiz.
+  assert.equal(hls.streamChoices(hls.addStream([], master))[0].drm, false);
+});
+
+test("DASH: ContentProtection içeren manifesto DRM'li", () => {
+  assert.equal(hls.isProtectedManifest('<MPD><Period><AdaptationSet><ContentProtection schemeIdUri="urn:mpeg:dash:mp4protection:2011" value="cenc"/></AdaptationSet></Period></MPD>'), true);
+  assert.equal(hls.isProtectedManifest("<MPD><Period><AdaptationSet><Representation/></AdaptationSet></Period></MPD>"), false);
+});
+
+test("akışın tarayıcıdan yakalanan Referer/Origin'i ve çerçevesi menüye ve indirme isteğine taşınır", () => {
+  const stream = {
+    kind: "hls", url: "https://cdn.test/v/master.m3u8", referer: "https://player.test/", origin: "https://player.test",
+    documentUrl: "https://player.test/embed/42", captured: true, time: 1, playlist: { type: "media", duration: 60 },
+  };
+  assert.deepEqual(hls.streamChoices([stream])[0].stream, {
+    kind: "hls", url: "https://cdn.test/v/master.m3u8", referer: "https://player.test/", origin: "https://player.test",
+    documentUrl: "https://player.test/embed/42", captured: true,
+  });
 });

@@ -201,6 +201,36 @@ public class FormatTests
         Assert.Equal("Video gizli; yalnızca sahibi izleyebilir", ErrorText.YtDlp("ERROR: [youtube] x: Private video. Sign in", 1));
         Assert.Equal("Bu sayfada indirilebilir video bulunamadı", ErrorText.YtDlp("ERROR: Unsupported URL: https://a", 1));
         Assert.Equal("garip bir sorun", ErrorText.YtDlp("[generic] abc: garip bir sorun", 1));
+        Assert.Equal("Video DRM ile korunuyor; indirilemez", ErrorText.YtDlp("[generic] master: This video is DRM protected", 1));
+        // SAMPLE-AES / Widevine: yt-dlp hands over to ffmpeg; the engine turns the message into "DRM protected" from the warning.
+        Assert.Equal("Video DRM ile korunuyor; indirilemez", ErrorText.YtDlp("DRM protected: ffmpeg exited with code 183", 1));
+        // The server refused: its code, not "check your internet connection".
+        Assert.Contains("403", ErrorText.YtDlp("[generic] index: Unable to download webpage: HTTP Error 403: Forbidden (caused by <HTTPError 403: Forbidden>)", 1));
+        Assert.Equal("Siteye bağlanılamadı; internet bağlantınızı kontrol edin",
+            ErrorText.YtDlp("[generic] x: Unable to download webpage: <urlopen error [Errno 11001] getaddrinfo failed>", 1));
+    }
+
+    [Fact]
+    public void DrmWarnings()
+    {
+        Assert.True(YtDlpEngine.IndicatesDrm("WARNING: Unsupported features have been detected; extraction will be delegated to ffmpeg"));
+        Assert.True(YtDlpEngine.IndicatesDrm("WARNING: [generic] This format is DRM protected; Try selecting another format"));
+        Assert.True(YtDlpEngine.IndicatesDrm("ERROR: [generic] fp: This video is DRM protected"));
+        Assert.False(YtDlpEngine.IndicatesDrm("WARNING: [generic] Falling back on generic information extractor"));
+        Assert.False(YtDlpEngine.IndicatesDrm("WARNING: Live streams are not supported by the native downloader"));
+    }
+
+    [Theory]
+    [InlineData("https://player.test", "https://player.test")]
+    [InlineData("http://localhost:8080", "http://localhost:8080")]
+    [InlineData("https://player.test/embed", null)]
+    [InlineData("https://player.test\\r\\nX-Evil: 1", null)]
+    [InlineData("javascript:alert(1)", null)]
+    [InlineData("null", null)]
+    public void OriginFromExtension(string value, string? expected)
+    {
+        using var json = System.Text.Json.JsonDocument.Parse($$"""{"url": "https://cdn.test/a.m3u8", "origin": "{{value}}"}""");
+        Assert.Equal(expected, DownloadRequest.FromJson(json.RootElement)!.Origin);
     }
 
     [Fact]

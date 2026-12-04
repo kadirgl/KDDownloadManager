@@ -1,0 +1,144 @@
+using System.Diagnostics;
+using KDDownloadManager.Engine;
+using KDDownloadManager.Models;
+using KDDownloadManager.Store;
+using Xunit;
+
+namespace KDDownloadManager.Tests;
+
+/// <summary>
+/// Generic HLS cases with the real yt-dlp.exe, ffmpeg.exe (and aria2c.exe when segmented); a local server, a 6-second video
+/// made by ffmpeg (Mac: Tests/Mac/Integration/HLSProtectionTests.swift). Windows only.
+/// - standard HLS encryption (METHOD=AES-128, the key from a plain URL; not DRM) and segments named ".jpg", ".html" or
+///   with no extension, as some sites do,
+/// - a server that hands out the playlist, key and segments only to requests that look like the embedded player's
+///   (Referer and Origin): the headers the extension captured must reach yt-dlp and aria2c,
+/// - DRM playlists (SAMPLE-AES, Widevine, FairPlay): the download fails as "protected", not with an "ffmpeg" error.
+/// </summary>
+public class HlsProtectionTests
+{
+    const string Player = "http://player.test";
+    static readonly string[] SegmentNames = ["seg/a.jpg", "seg/b", "seg/c.html"];
+    const string AesKey = "#EXT-X-KEY:METHOD=AES-128,URI=\"k/key.bin\",IV=0x00000000000000000000000000000000";
+
+    /// <summary>An AES-128 encrypted playlist of three segments served as ".jpg", extensionless and ".html".</summary>
+    static (string Playlist, Dictionary<string, byte[]> Files) MakeFixture()
+    {
+        var ffmpeg = Tools.Find("ffmpeg");
+        Assert.NotNull(Tools.Find("yt-dlp"));
+        Assert.NotNull(ffmpeg);
+        var folder = TestEnvironment.Scratch();
+        var key = System.Security.Cryptography.RandomNumberGenerator.GetBytes(16);
+        File.WriteAllBytes(Path.Combine(folder, "key.bin"), key);
+        File.WriteAllText(Path.Combine(folder, "keyinfo.txt"), $"k/key.bin\n{Path.Combine(folder, "key.bin")}\n");
+        var info = new ProcessStartInfo(ffmpeg!) { WorkingDirectory = folder, UseShellExecute = false, CreateNoWindow = true };
+        foreach (var a in (string[])["-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=320x180:rate=25", "-f", "lavfi",
+            "-i", "sine=frequency=440", "-t", "6", "-c:v", "libx264", "-g", "25", "-c:a", "aac", "-f", "hls", "-hls_time", "2",
+            "-hls_playlist_type", "vod", "-hls_key_info_file", "keyinfo.txt", "-hls_segment_filename", "part_%d.ts", "index.m3u8"])
+            info.ArgumentList.Add(a);
+        using (var process = Process.Start(info)!)
+        {
+            process.WaitForExit();
+            Assert.Equal(0, process.ExitCode);
+        }
+        var playlist = File.ReadAllText(Path.Combine(folder, "index.m3u8")).Replace("\r\n", "\n");
+        Assert.Contains(AesKey, playlist);
+        var files = new Dictionary<string, byte[]> { ["k/key.bin"] = key };
+        for (var i = 0; i < SegmentNames.Length; i++)
+        {
+            playlist = playlist.Replace($"part_{i}.ts", SegmentNames[i]);
+            files[SegmentNames[i]] = File.ReadAllBytes(Path.Combine(folder, $"part_{i}.ts"));
+        }
+        return (playlist, files);
+    }
+
+    /// <summary>Everything under /cdn/ only with the player's Referer and Origin (403 otherwise).</summary>
+    static TestServer Serve(string playlist, Dictionary<string, byte[]> files)
+    {
+        var server = new TestServer();
+        Func<TestServer.Request, TestServer.Response> Guarded(TestServer.Response response) => request =>
+            request.Headers.GetValueOrDefault("origin") == Player && request.Headers.GetValueOrDefault("referer")?.StartsWith(Player + "/") == true
+                ? response
+                : TestServer.Response.Code(403);
+        server.Route("/cdn/index.txt", Guarded(TestServer.Response.Text(playlist)));
+        foreach (var (name, data) in files)
+        {
+            var type = name.EndsWith(".jpg") ? "image/jpeg" : name.EndsWith(".html") ? "text/html" : "application/octet-stream";
+            server.Route("/cdn/" + name, Guarded(TestServer.Response.File(data, new() { ["Content-Type"] = type })));
+        }
+        return server;
+    }
+
+    static async Task<DownloadItem> Download(DownloadRequest request)
+    {
+        var store = new DownloadStore(new YtDlpEngine(), null);
+        store.Add([request]);
+        var item = store.Items[0];
+        await TestEnvironment.WaitUntil(() => item.IsCompleted || item.IsFailed, 120);
+        return item;
+    }
+
+    /// <summary>ffmpeg decodes the whole file without errors (a wrongly decrypted file would not).</summary>
+    static bool DecodesCleanly(string file)
+    {
+        var info = new ProcessStartInfo(Tools.Find("ffmpeg")!) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true };
+        foreach (var a in (string[])["-v", "error", "-i", file, "-f", "null", "-"]) info.ArgumentList.Add(a);
+        using var process = Process.Start(info)!;
+        var errors = process.StandardError.ReadToEnd();
+        process.WaitForExit();
+        return process.ExitCode == 0 && errors.Trim().Length == 0;
+    }
+
+    [WindowsFact]
+    public async Task EncryptedOddSegmentsWithOrigin()
+    {
+        var (playlist, files) = MakeFixture();
+        using var server = Serve(playlist, files);
+        var item = await Download(new DownloadRequest(server.Url("/cdn/index.txt"))
+        {
+            Video = true,
+            SaveAs = "Konferans Kaydı",
+            Referrer = Player + "/",
+            Origin = Player,
+            UserAgent = "Mozilla/5.0 Test",
+        });
+        Assert.True(item.IsCompleted, item.Status.Message);
+        Assert.Equal("Konferans Kaydı.mp4", Path.GetFileName(item.Destination));
+        Assert.True(DecodesCleanly(item.Destination!), "the file decodes without errors");
+        foreach (var path in new[] { "/cdn/index.txt", "/cdn/k/key.bin" }.Concat(SegmentNames.Select(n => "/cdn/" + n)))
+        {
+            var sent = server.RequestsTo(path).ToList();
+            Assert.True(sent.Count > 0, $"{path} not requested");
+            Assert.All(sent, r => Assert.Equal(Player, r.Headers.GetValueOrDefault("origin")));
+        }
+    }
+
+    [WindowsFact]
+    public async Task WithoutOriginTheServerRefuses()
+    {
+        var (playlist, files) = MakeFixture();
+        using var server = Serve(playlist, files);
+        var item = await Download(new DownloadRequest(server.Url("/cdn/index.txt")) { Video = true, SaveAs = "Konferans Kaydı", Referrer = Player + "/" });
+        Assert.True(item.IsFailed);
+        Assert.Contains("403", item.Status.Message);
+    }
+
+    [WindowsTheory]
+    [InlineData("#EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"k/key.bin\",IV=0x00000000000000000000000000000000")]
+    [InlineData("#EXT-X-KEY:METHOD=SAMPLE-AES-CTR,URI=\"data:text/plain;base64,AAAA\",KEYFORMAT=\"urn:uuid:edef8ba9-79d6-4ace-a3c8-27dcd51d21ed\",KEYFORMATVERSIONS=\"1\"")]
+    [InlineData("#EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"skd://abc\",KEYFORMAT=\"com.apple.streamingkeydelivery\",KEYFORMATVERSIONS=\"1\"")]
+    public async Task DrmPlaylistsFailAsProtected(string key)
+    {
+        var (playlist, files) = MakeFixture();
+        using var server = Serve(playlist.Replace(AesKey, key), files);
+        var item = await Download(new DownloadRequest(server.Url("/cdn/index.txt"))
+        {
+            Video = true,
+            SaveAs = "Korumalı",
+            Referrer = Player + "/",
+            Origin = Player,
+        });
+        Assert.True(item.IsFailed);
+        Assert.Equal("Video DRM ile korunuyor; indirilemez", item.Status.Message);
+    }
+}

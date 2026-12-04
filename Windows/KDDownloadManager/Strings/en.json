@@ -325,6 +325,7 @@
  "Uygulamayla gelen": "Bundled",
  "Uzantılar": "Extensions",
  "Video": "Video",
+ "Video DRM ile korunuyor; indirilemez": "This video is DRM-protected and can't be downloaded",
  "Video bilgisi alınamadı": "Couldn't get the video info",
  "Video bilgisi zamanında alınamadı": "Couldn't get the video info in time",
  "Video bilgisi şimdi alınamadı; indirme sırasında yeniden denenecek.": "Couldn't get the video info now; it will be retried during the download.",

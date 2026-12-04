@@ -235,5 +235,11 @@
   },
   "welcomeSource": {
     "message": "Source code"
+  },
+  "drmProtected": {
+    "message": "DRM-protected; can't be downloaded"
+  },
+  "drmProtectedVideo": {
+    "message": "This video is DRM-protected and can't be downloaded."
   }
 }

@@ -46,6 +46,9 @@ Tests/
 │       ├── BridgeTests           eklenti kapısı: Origin denetimi, /add, /hello, /cookies
 │       ├── HLSDownloadTests      gerçek yt-dlp + ffmpeg: ".txt" adlı ana listeden seçilen kalite ve ses parçası iner
 │       │                         (yt-dlp ya da ffmpeg yoksa atlanır)
+│       ├── HLSProtectionTests    gerçek yt-dlp + ffmpeg (+ aria2c): AES-128 ve ".jpg"/".html"/uzantısız parçalar,
+│       │                         yalnızca Referer + Origin'le veren sunucu, DRM'li listeler (SAMPLE-AES, Widevine,
+│       │                         FairPlay) "DRM ile korunuyor" diye düşer
 │       ├── UpdaterTests          GitHub sürüm bilgisi, imzası tutmayan paketin reddi
 │       └── ConsistencyTests      eklenti kimliği = manifest anahtarı; Mac, Windows ve eklenti aynı değerlerde
 ├── Windows/                      dotnet test · xUnit · Mac'te de çalışır
@@ -57,8 +60,12 @@ Tests/
 │                                 gerçek aria2c.exe ve yt-dlp.exe ile HLS (yalnızca Windows'ta)
 └── Extension/                    node --test
     ├── extension.test.mjs        manifest, paket dosyaları, dil dosyaları, video siteleri, akış yakalama
-    └── hls.test.mjs              HLS listesini içerikten tanıma (".txt"), ana liste + alt listeleri tek video yapma,
-                                  kaliteler, ses parçaları, sayfa başlığından video adı (yerel sunucuyla)
+    ├── hls.test.mjs              HLS listesini içerikten tanıma (".txt"), ana liste + alt listeleri tek video yapma,
+    │                             kaliteler, ses parçaları, sayfa başlığından video adı, DRM'li anahtarlar (yerel sunucuyla)
+    ├── feeds.test.mjs            başsız Chrome: X/Reddit/Instagram düzenlerinde buton üzerine gelinen videoyu sunar
+    ├── frames.test.mjs           başsız Chrome: başka siteden gömülen oynatıcının (iframe) butonu ve menüsü üst sayfada
+    └── real-extension.test.mjs   gerçek eklenti başsız Chrome'da (sahte uygulamayla): akış tarayıcının Referer/Origin'iyle
+                                  yakalanır, menüden seçilen kalite uygulamaya gider, DRM'li listede "DRM" der
 ```
 
 ## Güvenlik
@@ -72,6 +79,7 @@ kurulu uygulamanın portuna (47615) dokunmaz:
 - Güncelleme testleri GitHub yerine yerel sunucuyu ve testte üretilen anahtarı kullanır. Gerçek imza anahtarı
   Anahtar Zinciri'nden hiç okunmaz.
 - İnternete çıkılmaz. Tüm "sunucular" 127.0.0.1'de çalışır.
+- Gerçek eklenti testi eklentinin geçici bir kopyasını, uygulama adresi sahte bir uygulamaya çevrilmiş olarak yükler.
 
 ## Bir kısmını çalıştırmak
 

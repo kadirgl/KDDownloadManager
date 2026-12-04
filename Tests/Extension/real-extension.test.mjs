@@ -1,0 +1,238 @@
+// Gerçek eklentiyle uçtan uca: eklenti (geçici bir kopyası; uygulama adresi sahte bir uygulamaya yönlendirilmiş, kurulu
+// uygulamaya dokunulmaz) başsız Chrome'a yüklenir. Üst sayfa 127.0.0.1'den, oynatıcı localhost'tan (başka bir site)
+// gelir; oynatıcı HLS listesini CORS ile ister ve sunucu listeyi yalnızca oynatıcının Origin'iyle verir (çerezsiz CORS
+// izni, CDN'lerin çoğu gibi). Denetlenenler:
+//   - akış, tarayıcının gönderdiği Referer ve Origin'le saklanır (webRequest + extraHeaders),
+//   - buton ve menü iframe'in değil üst sayfanın içinde açılır, kaliteler listeden gelir,
+//   - seçilen kalite uygulamaya referrer, origin, yükseklik ve üst sayfanın başlığından adla gider,
+//   - DRM'li anahtar gösteren listede menü indirme yerine "DRM" der.
+// Chrome yoksa ya da başka makinedeki Chrome kullanılıyorsa (KD_TEST_CDP; eklenti yükleme yalnızca yerel boruyla)
+// atlanır.
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { createServer } from "node:http";
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { setTimeout as sleep } from "node:timers/promises";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "ChromeExtension");
+const CHROME = process.env.KD_TEST_CDP ? null : [
+  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+  "/Applications/Chromium.app/Contents/MacOS/Chromium",
+  "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+  "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+].find((path) => existsSync(path));
+const skip = !CHROME && "Chrome yok (ya da başka makinedeki Chrome)";
+
+const added = [];
+const seen = [];
+let app;
+let pages;
+let port;
+let chrome;
+let work;
+let extensionId;
+let sessionId;
+let cdp;
+
+const media = (key = "") => `#EXTM3U\n#EXT-X-TARGETDURATION:6\n${key}\n#EXTINF:6,\nseg0.jpg\n#EXTINF:6,\nseg1\n#EXT-X-ENDLIST\n`;
+const MASTER = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=640x360\nv360.txt\n#EXT-X-STREAM-INF:BANDWIDTH=2400000,RESOLUTION=1280x720\nv720.txt\n";
+const FAIRPLAY = '#EXT-X-KEY:METHOD=SAMPLE-AES,URI="skd://x",KEYFORMAT="com.apple.streamingkeydelivery"';
+
+function listen(server) {
+  return new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve(server.address().port)));
+}
+
+before(async () => {
+  if (!CHROME) return;
+  // Sahte uygulama: /add isteklerini kaydeder.
+  app = createServer((request, response) => {
+    let body = "";
+    request.on("data", (chunk) => { body += chunk; });
+    request.on("end", () => {
+      const reply = (status, value) => {
+        response.writeHead(status, { "content-type": "application/json" });
+        response.end(JSON.stringify(value));
+      };
+      if (request.url === "/ping") return reply(200, { accent: "#F08A2E" });
+      if (request.url === "/add") {
+        added.push(...JSON.parse(body).links);
+        return reply(200, { added: 1 });
+      }
+      if (request.url === "/formats") return reply(502, { error: "yok" });
+      return reply(200, {});
+    });
+  });
+  const appPort = await listen(app);
+
+  pages = createServer((request, response) => {
+    const url = new URL(request.url, "http://x");
+    const html = (body) => {
+      response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+      response.end(body);
+    };
+    const drm = url.pathname.endsWith("-drm");
+    if (url.pathname.startsWith("/watch")) {
+      return html(`<!doctype html><title>Konferans Kaydı - Örnek Site</title><meta property="og:title" content="Konferans Kaydı 2026">
+        <body style="margin:0;padding:120px 0 0 100px"><iframe src="http://localhost:${port}/embed${drm ? "-drm" : ""}"
+        style="width:480px;height:270px;border:0"></iframe><div style="height:900px"></div>`);
+    }
+    if (url.pathname.startsWith("/embed")) {
+      const dir = drm ? "cdn-drm" : "cdn";
+      return html(`<!doctype html><title>Player</title><body style="margin:0">
+        <video style="display:block;width:480px;height:270px;background:#222"></video>
+        <script>fetch("http://127.0.0.1:${port}/${dir}/master.txt").then((r) => r.text())
+          .then(() => fetch("http://127.0.0.1:${port}/${dir}/v360.txt"));</script>`);
+    }
+    if (url.pathname.startsWith("/cdn")) {
+      seen.push({ path: url.pathname, referer: request.headers.referer, origin: request.headers.origin });
+      // Yalnızca oynatıcının sitesinden (Origin) gelen isteklere; çerezsiz CORS izni.
+      if (request.headers.origin !== `http://localhost:${port}`) {
+        response.writeHead(403);
+        return response.end();
+      }
+      response.writeHead(200, { "content-type": "text/plain", "access-control-allow-origin": `http://localhost:${port}` });
+      return response.end(url.pathname.endsWith("master.txt") ? MASTER : media(url.pathname.startsWith("/cdn-drm") ? FAIRPLAY : ""));
+    }
+    response.writeHead(404);
+    response.end();
+  });
+  port = await listen(pages);
+
+  // Eklentinin kopyası: uygulama adresi sahte uygulamaya.
+  work = mkdtempSync(join(tmpdir(), "kd-real-ext-"));
+  const extension = join(work, "extension");
+  cpSync(root, extension, { recursive: true });
+  for (const file of ["app.js", "manifest.json"]) {
+    const path = join(extension, file);
+    writeFileSync(path, readFileSync(path, "utf8").replaceAll("127.0.0.1:47615", `127.0.0.1:${appPort}`));
+  }
+
+  chrome = spawn(CHROME, [
+    "--headless=new", "--remote-debugging-pipe", "--enable-unsafe-extension-debugging", `--user-data-dir=${join(work, "profile")}`,
+    "--no-first-run", "--no-default-browser-check", "--disable-background-networking", "--disable-component-update",
+    "--disable-sync", "--window-size=1200,900", "about:blank",
+  ], { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"] });
+  const [toChrome, fromChrome] = [chrome.stdio[3], chrome.stdio[4]];
+  let buffer = "";
+  let nextId = 0;
+  const pending = new Map();
+  fromChrome.on("data", (chunk) => {
+    buffer += chunk.toString();
+    for (let end = buffer.indexOf("\0"); end >= 0; end = buffer.indexOf("\0")) {
+      const message = JSON.parse(buffer.slice(0, end));
+      buffer = buffer.slice(end + 1);
+      pending.get(message.id)?.(message);
+      pending.delete(message.id);
+    }
+  });
+  cdp = (method, params = {}, session) => new Promise((resolve, reject) => {
+    const id = ++nextId;
+    pending.set(id, (message) => (message.error ? reject(new Error(`${method}: ${message.error.message}`)) : resolve(message.result)));
+    toChrome.write(JSON.stringify({ id, method, params, ...(session ? { sessionId: session } : {}) }) + "\0");
+  });
+  ({ id: extensionId } = await cdp("Extensions.loadUnpacked", { path: extension }));
+  await sleep(800);
+  const { targetId } = await cdp("Target.createTarget", { url: "about:blank" });
+  ({ sessionId } = await cdp("Target.attachToTarget", { targetId, flatten: true }));
+});
+
+after(async () => {
+  chrome?.kill();
+  await Promise.all([app, pages].map((server) => new Promise((resolve) => (server ? server.close(resolve) : resolve()))));
+  if (work) {
+    await sleep(300);
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+async function evaluate(expression, session = sessionId) {
+  const result = await cdp("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true }, session);
+  if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description ?? result.exceptionDetails.text);
+  return result.result.value;
+}
+
+const mouse = (type, x, y) => cdp("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: type === "mouseMoved" ? 0 : 1 }, sessionId);
+
+async function storedStreams() {
+  const { targetInfos } = await cdp("Target.getTargets");
+  const worker = targetInfos.find((t) => t.type === "service_worker" && t.url.includes(extensionId));
+  const { sessionId: session } = await cdp("Target.attachToTarget", { targetId: worker.targetId, flatten: true });
+  const stored = await evaluate("chrome.storage.session.get(null)", session);
+  return Object.entries(stored).filter(([key]) => key.startsWith("streams:")).flatMap(([, value]) => value);
+}
+
+// Kapalı gölge DOM'daki menünün metinleri ve öğeleri (DOM.getDocument pierce ile).
+async function menuNodes() {
+  const { root: document } = await cdp("DOM.getDocument", { depth: -1, pierce: true }, sessionId);
+  const nodes = [];
+  const walk = (node, parent) => {
+    nodes.push({ node, parent });
+    for (const child of [...(node.children ?? []), ...(node.shadowRoots ?? [])]) walk(child, node);
+  };
+  walk(document, null);
+  return nodes;
+}
+
+async function openMenu(path) {
+  await cdp("Page.navigate", { url: `http://127.0.0.1:${port}${path}` }, sessionId);
+  await sleep(2000);
+  await mouse("mouseMoved", 330, 250);
+  await sleep(150);
+  await mouse("mouseMoved", 340, 255);
+  await sleep(600);
+  const button = await evaluate(`(() => {
+    const host = [...document.documentElement.children].find((e) => e.tagName === "DIV" && e.style.position === "fixed" && !e.hidden);
+    if (!host) return null;
+    const r = host.getBoundingClientRect();
+    return { x: r.left + 20, y: r.top + r.height / 2 };
+  })()`);
+  assert.ok(button, "buton üst sayfada");
+  await mouse("mouseMoved", button.x, button.y);
+  await mouse("mousePressed", button.x, button.y);
+  await mouse("mouseReleased", button.x, button.y);
+  await sleep(2000);
+  const nodes = await menuNodes();
+  const texts = nodes.filter(({ node }) => node.nodeType === 3).map(({ node }) => node.nodeValue.trim()).filter(Boolean);
+  return { nodes, texts };
+}
+
+test("gömülü oynatıcının akışı Referer/Origin'iyle yakalanır; üst sayfadaki menüden seçilen kalite uygulamaya gider", { skip }, async () => {
+  const { nodes, texts } = await openMenu("/watch");
+  const streams = await storedStreams();
+  const master = streams.find((s) => s.url.endsWith("/cdn/master.txt"));
+  assert.ok(master, "ana liste saklandı (çerezsiz CORS veren sunucudan, oynatıcının çerçevesinden okunarak)");
+  assert.equal(master.origin, `http://localhost:${port}`);
+  assert.match(master.referer, new RegExp(`^http://localhost:${port}/`));
+  assert.equal(streams.length, 1, "alt liste ayrı video değil");
+
+  assert.ok(texts.includes("Konferans Kaydı 2026"), "ad üst sayfanın og:title'ından");
+  assert.ok(texts.includes("720p") && texts.includes("360p"), `kaliteler: ${texts.join(" | ")}`);
+
+  const option = nodes.find(({ node }) => node.nodeType === 3 && node.nodeValue.trim() === "360p");
+  const label = nodes.find(({ node }) => node === option.parent);
+  const { model } = await cdp("DOM.getBoxModel", { nodeId: label.node.nodeId }, sessionId);
+  const [x1, y1, , , x3, y3] = model.content;
+  await mouse("mousePressed", (x1 + x3) / 2, (y1 + y3) / 2);
+  await mouse("mouseReleased", (x1 + x3) / 2, (y1 + y3) / 2);
+  await sleep(1500);
+  const request = added.at(-1);
+  assert.ok(request, "uygulamaya istek gitti");
+  assert.equal(request.url, `http://127.0.0.1:${port}/cdn/master.txt`);
+  assert.equal(request.origin, `http://localhost:${port}`);
+  assert.match(request.referrer, new RegExp(`^http://localhost:${port}/`));
+  assert.equal(request.height, 360);
+  assert.equal(request.saveAs, "Konferans Kaydı 2026");
+  assert.equal(request.video, true);
+});
+
+test("DRM'li anahtar gösteren listede menü indirme sunmaz, DRM der", { skip }, async () => {
+  const { texts } = await openMenu("/watch-drm");
+  const streams = await storedStreams();
+  assert.equal(streams.find((s) => s.url.endsWith("/cdn-drm/master.txt"))?.drm, true);
+  assert.ok(texts.some((text) => text.includes("DRM")), `menü: ${texts.join(" | ")}`);
+  assert.ok(!texts.includes("360p"), "kalite satırı yok");
+});

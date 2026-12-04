@@ -73,6 +73,15 @@ public sealed class WindowsFactAttribute : FactAttribute
     }
 }
 
+/// <summary>Yalnızca Windows'ta çalışan, değerlerle tekrarlanan testler.</summary>
+public sealed class WindowsTheoryAttribute : TheoryAttribute
+{
+    public WindowsTheoryAttribute()
+    {
+        if (!OperatingSystem.IsWindows()) Skip = "Yalnızca Windows'ta (sanal makinede) çalışır";
+    }
+}
+
 /// <summary>Listenin motora ne söylediğini kaydeden sahte motor.</summary>
 public sealed class RecordingEngine : IDownloadEngine
 {
@@ -119,6 +128,7 @@ public sealed class TestServer : IDisposable
     public string Url(string path) => $"http://127.0.0.1:{Port}{path}";
 
     public void Route(string path, Response response) => routes[path] = _ => response;
+    public void Route(string path, Func<Request, Response> handler) => routes[path] = handler;
 
     public IEnumerable<Request> RequestsTo(string path) => Requests.Where(r => r.Path == path || r.Path.StartsWith(path + "?"));
 

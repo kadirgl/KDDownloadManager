@@ -330,6 +330,7 @@ public sealed class DownloadStore : INotifyPropertyChanged
                 item.PreferredName = streamName;
             if (item.PreferredName != null) item.FileName = item.PreferredName;
             item.Referrer = request.Referrer;
+            item.Origin = request.Origin;
             item.UserAgent = request.UserAgent;
             item.Cookies = request.Cookies;
             item.Quality = request.Quality ?? VideoQuality.Auto;
