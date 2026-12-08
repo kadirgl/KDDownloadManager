@@ -14,6 +14,9 @@ enum BrowserExtension {
         let extensionsPage: String
         /// Profil klasörlerinin bulunduğu yer (~/Library/Application Support altında).
         let dataFolder: URL
+        /// Eklentinin bu tarayıcıdan gelen sinyalde kullandığı adlar (navigator.userAgentData markası; Beta/Canary
+        /// sürümleri kararlı sürümle aynı adı bildiriyor, markasız olanlar `unnamedBrowser`).
+        var signalNames: [String] = []
         var id: String { name }
 
         var isRunning: Bool {
@@ -53,14 +56,24 @@ enum BrowserExtension {
         return true
     }
 
-    private static let candidates: [(name: String, bundleID: String, page: String, data: String)] = [
-        ("Google Chrome", "com.google.Chrome", "chrome://extensions", "Google/Chrome"),
-        ("Microsoft Edge", "com.microsoft.edgemac", "edge://extensions", "Microsoft Edge"),
-        ("Brave", "com.brave.Browser", "brave://extensions", "BraveSoftware/Brave-Browser"),
-        ("Arc", "company.thebrowser.Browser", "chrome://extensions", "Arc/User Data"),
-        ("Vivaldi", "com.vivaldi.Vivaldi", "vivaldi://extensions", "Vivaldi"),
-        ("Opera", "com.operasoftware.Opera", "opera://extensions", "com.operasoftware.Opera"),
-        ("Chromium", "org.chromium.Chromium", "chrome://extensions", "Chromium")
+    private static let candidates: [(name: String, bundleID: String, page: String, data: String, signal: [String])] = [
+        ("Google Chrome", "com.google.Chrome", "chrome://extensions", "Google/Chrome", ["Google Chrome"]),
+        ("Google Chrome Beta", "com.google.Chrome.beta", "chrome://extensions", "Google/Chrome Beta", ["Google Chrome"]),
+        ("Google Chrome Dev", "com.google.Chrome.dev", "chrome://extensions", "Google/Chrome Dev", ["Google Chrome"]),
+        ("Google Chrome Canary", "com.google.Chrome.canary", "chrome://extensions", "Google/Chrome Canary", ["Google Chrome"]),
+        ("Microsoft Edge", "com.microsoft.edgemac", "edge://extensions", "Microsoft Edge", ["Microsoft Edge"]),
+        ("Microsoft Edge Beta", "com.microsoft.edgemac.Beta", "edge://extensions", "Microsoft Edge Beta", ["Microsoft Edge"]),
+        ("Microsoft Edge Dev", "com.microsoft.edgemac.Dev", "edge://extensions", "Microsoft Edge Dev", ["Microsoft Edge"]),
+        ("Microsoft Edge Canary", "com.microsoft.edgemac.Canary", "edge://extensions", "Microsoft Edge Canary", ["Microsoft Edge"]),
+        ("Brave", "com.brave.Browser", "brave://extensions", "BraveSoftware/Brave-Browser", ["Brave"]),
+        ("Brave Beta", "com.brave.Browser.beta", "brave://extensions", "BraveSoftware/Brave-Browser-Beta", ["Brave"]),
+        ("Brave Nightly", "com.brave.Browser.nightly", "brave://extensions", "BraveSoftware/Brave-Browser-Nightly", ["Brave"]),
+        ("Arc", "company.thebrowser.Browser", "chrome://extensions", "Arc/User Data", [unnamedBrowser]),
+        ("Vivaldi", "com.vivaldi.Vivaldi", "vivaldi://extensions", "Vivaldi", [unnamedBrowser]),
+        ("Opera", "com.operasoftware.Opera", "opera://extensions", "com.operasoftware.Opera", ["Opera"]),
+        ("Opera GX", "com.operasoftware.OperaGX", "opera://extensions", "com.operasoftware.OperaGX", ["Opera GX"]),
+        ("Yandex Browser", "ru.yandex.desktop.yandex-browser", "browser://extensions", "Yandex/YandexBrowser", ["YaBrowser", "Yandex"]),
+        ("Chromium", "org.chromium.Chromium", "chrome://extensions", "Chromium", [unnamedBrowser])
     ]
 
     private static var browserDataRoot: URL {
@@ -87,7 +100,8 @@ enum BrowserExtension {
         candidates.compactMap { candidate in
             NSWorkspace.shared.urlForApplication(withBundleIdentifier: candidate.bundleID).map {
                 Browser(name: candidate.name, appURL: $0, bundleID: candidate.bundleID, extensionsPage: candidate.page,
-                        dataFolder: browserDataRoot.appendingPathComponent(candidate.data, isDirectory: true))
+                        dataFolder: browserDataRoot.appendingPathComponent(candidate.data, isDirectory: true),
+                        signalNames: candidate.signal)
             }
         }
     }
@@ -176,8 +190,7 @@ enum BrowserExtension {
     }
 
     /// Kendini markasıyla bildiremeyen tarayıcılar (Arc, Vivaldi, Chromium) eklentide bu adla görünüyor.
-    static let unnamedBrowser = "Chromium tabanlı tarayıcı"
-    static let unnamedBrowsers: Set<String> = ["Arc", "Vivaldi", "Chromium"]
+    nonisolated static let unnamedBrowser = "Chromium tabanlı tarayıcı"
 
     // MARK: - Geliştirici modundan kurulum (mağazayı kullanamayanlar için)
 

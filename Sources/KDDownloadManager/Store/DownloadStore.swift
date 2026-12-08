@@ -158,10 +158,17 @@ final class DownloadStore {
     /// Eklenti dakikada bir sinyal gönderiyor; biraz pay bırakarak "bağlı" sayılma süresi.
     static let extensionConnectedWindow: TimeInterval = 150
 
-    /// Önce tarayıcının profil ayarlarına (kaldırılınca hemen yansır), sonra eklentinin sinyaline bakılır.
-    func extensionStatus(for browser: BrowserExtension.Browser, now: Date = Date()) -> ExtensionStatus {
+    /// Eklentinin yeni sinyali kurulu ve açık olduğunu kanıtlar (kaldırılan ya da kapatılan eklenti sinyal göndermez);
+    /// profil ayarları eklentiyi göstermese de (okunamayan profil, bilinmeyen klasör düzeni) "bağlı" sayılır. Aynı adı
+    /// bildiren başka bir tarayıcı da kuruluysa (Chrome ve Chrome Beta) sinyalin hangisinden geldiği bilinmez; o zaman
+    /// önce profil ayarlarına (kaldırılınca hemen yansır) bakılır.
+    func extensionStatus(for browser: BrowserExtension.Browser, now: Date = Date(),
+                         browsers: [BrowserExtension.Browser]? = nil) -> ExtensionStatus {
         let seen = lastSignal(from: browser)
         let recent = seen.map { now.timeIntervalSince($0) < Self.extensionConnectedWindow } ?? false
+        let sharing = (browsers ?? BrowserExtension.installedBrowsers)
+            .filter { $0.name != browser.name && !Set($0.signalNames).isDisjoint(with: browser.signalNames) }
+        if recent, sharing.isEmpty { return .connected }
         let install = BrowserExtension.installInfo(in: browser)
         switch install.state {
         case .notInstalled, .disabled:
@@ -177,11 +184,9 @@ final class DownloadStore {
         return browser.isRunning ? .notConnected(seen) : .browserClosed(seen)
     }
 
-    /// Tarayıcıdan gelen son sinyal; markasını bildiremeyenlerde ortak adla gelen sinyal.
+    /// Tarayıcıdan gelen son sinyal: bildirdiği adlarla (markasını bildiremeyenlerde ortak adla) gelenlerin en yenisi.
     func lastSignal(from browser: BrowserExtension.Browser) -> Date? {
-        if let seen = extensionSeen[browser.name] { return seen }
-        guard BrowserExtension.unnamedBrowsers.contains(browser.name) else { return nil }
-        return extensionSeen[BrowserExtension.unnamedBrowser]
+        ([browser.name] + browser.signalNames).compactMap { extensionSeen[$0] }.max()
     }
 
     enum ExtensionProblem {
@@ -193,6 +198,8 @@ final class DownloadStore {
 
     /// Listenin üstündeki hatırlatma bandı için. Bir tarayıcıda bağlıysa ya da tarayıcılar kapalıysa sorun yok.
     func extensionProblem(now: Date = Date()) -> ExtensionProblem? {
+        // Herhangi bir tarayıcıdan (listede olmayanlar dahil: Dia, Comet…) yeni sinyal geldiyse eklenti çalışıyor.
+        if extensionSeen.values.contains(where: { now.timeIntervalSince($0) < Self.extensionConnectedWindow }) { return nil }
         let statuses = BrowserExtension.installedBrowsers.map { extensionStatus(for: $0, now: now) }
         guard !statuses.isEmpty, !statuses.contains(.connected) else { return nil }
         if statuses.allSatisfy({ $0 == .notInstalled || $0 == .disabled }) { return .notInstalled }

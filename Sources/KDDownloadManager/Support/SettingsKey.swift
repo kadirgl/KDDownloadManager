@@ -53,7 +53,19 @@ enum SettingsKey {
         return min(max(value, 1), 16)
     }
 
-    private static let importedDevelopmentSettings = "importedDevelopmentSettings"
+    static let importedDevelopmentSettings = "importedDevelopmentSettings"
+    /// İlk kurulumda "Oturum açınca başlat" açılacak; uygulama Uygulamalar'a taşındıktan sonra yapılır (bkz. AppDelegate).
+    static let launchAtLoginPending = "launchAtLoginPending"
+
+    /// Yeni kurulumun varsayılanları: oturum açınca başlat ve bildirimler açık, menü çubuğunda toplam hız kapalı.
+    /// Önceki bir sürümü kurulu olanların (importedDevelopmentSettings her paketli sürümün ilk açılışında yazılıyor)
+    /// ayarlarına dokunulmaz. importDevelopmentSettings'ten önce çağrılmalı.
+    static func applyFirstRunDefaults(_ defaults: UserDefaults = .standard, packaged: Bool = Bundle.main.bundleIdentifier != nil) {
+        guard packaged, defaults.object(forKey: importedDevelopmentSettings) == nil else { return }
+        defaults.set(false, forKey: showSpeedInMenuBar)
+        for key in [notifyOnAdd, notifyOnFinish, notifyOnFail] { defaults.set(true, forKey: key) }
+        defaults.set(true, forKey: launchAtLoginPending)
+    }
 
     /// `swift run` ile çalışırken ayarlar "KDDownloadManager" alanına yazılıyor, .app ise paket kimliğini
     /// kullanıyor. Paketli uygulama ilk açıldığında oradaki ayarları bir kereliğine taşır.

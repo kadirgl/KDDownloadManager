@@ -105,6 +105,8 @@ public partial class App : Application
         AppUpdater.Shared.StartAutomaticChecks();
         if (Directory.Exists(BrowserExtension.Folder)) BrowserExtension.RefreshFolder();
         StartMenu.EnsureShortcut();
+        if (Settings.ApplyFirstRunDefaults())
+            try { LaunchAtLogin.Set(true); } catch { }
         LaunchAtLogin.Refresh();
         ListenForQuitSignal();
 

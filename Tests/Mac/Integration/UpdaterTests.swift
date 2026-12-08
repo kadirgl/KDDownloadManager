@@ -105,4 +105,50 @@ struct UpdaterTests {
         })
         #expect(AppUpdater.shared.state == .failed("Güncellemenin imzası doğrulanamadı; kurulmadı"))
     }
+
+    @Test("Bulunan sürüm kurulmadan daha yenisi çıktıysa sırayla değil en yenisi kurulur")
+    func installsNewestNotPending() async {
+        server.route("/releases/latest", .file(release(tag: "v99.5.0", assets: [
+            "KDDownloadManager-99.5.0.zip", "KDDownloadManager-99.5.0.zip.sig",
+        ])))
+        await AppUpdater.shared.check()
+        #expect(AppUpdater.shared.availableRelease?.version == "99.5.0")
+
+        // Band açıkken 99.6.0 çıktı; kurulum onu indirmeli (imza burada tutmuyor, kurulum o yüzden düşer).
+        server.route("/releases/latest", .file(release(tag: "v99.6.0", assets: [
+            "KDDownloadManager-99.6.0.zip", "KDDownloadManager-99.6.0.zip.sig",
+        ])))
+        let archive = Data.pattern(size: 10_000)
+        server.route("/dl/KDDownloadManager-99.6.0.zip", .file(archive))
+        server.route("/dl/KDDownloadManager-99.6.0.zip.sig", .file(Data(try! Curve25519.Signing.PrivateKey()
+            .signature(for: archive).base64EncodedString().utf8)))
+        AppUpdater.shared.install()
+        #expect(await TestEnvironment.wait(timeout: 20) {
+            if case .failed = AppUpdater.shared.state { true } else { false }
+        })
+        #expect(!server.requests(to: "/dl/KDDownloadManager-99.6.0.zip.sig").isEmpty, "en yeni sürüm indirilmedi")
+        #expect(server.requests(to: "/dl/KDDownloadManager-99.5.0.zip.sig").isEmpty, "eski sürüm indirildi")
+    }
+
+    @Test("Sessiz denetim bulunmuş sürümü daha yenisiyle değiştirir, hata olursa bandı kaldırmaz")
+    func quietCheckRefreshesPending() async {
+        server.route("/releases/latest", .file(release(tag: "v99.7.0", assets: [
+            "KDDownloadManager-99.7.0.zip", "KDDownloadManager-99.7.0.zip.sig",
+        ])))
+        await AppUpdater.shared.check()
+        server.route("/releases/latest", .file(release(tag: "v99.8.0", assets: [
+            "KDDownloadManager-99.8.0.zip", "KDDownloadManager-99.8.0.zip.sig",
+        ])))
+        await AppUpdater.shared.check(quietly: true)
+        #expect(AppUpdater.shared.availableRelease?.version == "99.8.0")
+
+        // Son sürümün Mac paketi henüz yüklenmemiş: bekleyen sürüm kalır.
+        server.route("/releases/latest", .file(release(tag: "v99.9.0", assets: [])))
+        await AppUpdater.shared.check(quietly: true)
+        #expect(AppUpdater.shared.availableRelease?.version == "99.8.0")
+
+        server.route("/releases/latest", .status(500))
+        await AppUpdater.shared.check(quietly: true)
+        #expect(AppUpdater.shared.availableRelease?.version == "99.8.0")
+    }
 }

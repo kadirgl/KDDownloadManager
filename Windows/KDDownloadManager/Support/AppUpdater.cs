@@ -135,6 +135,8 @@ public sealed partial class AppUpdater
 
     public bool IsBusy => State is UpdateState.Checking or UpdateState.Downloading or UpdateState.Installing;
     public Release? AvailableRelease => State is UpdateState.Available a ? a.Release : null;
+    bool IsInstalling => State is UpdateState.Downloading or UpdateState.Installing;
+    bool isChecking;
 
     public async void StartAutomaticChecks()
     {
@@ -144,7 +146,8 @@ public sealed partial class AppUpdater
         while (true)
         {
             var due = LastCheck is not { } last || DateTimeOffset.Now - last >= AutomaticInterval;
-            if (Settings.Get(Settings.AppAutoUpdateCheck, true) && due && !IsBusy && AvailableRelease == null)
+            // Also while a found update waits to be installed: if a newer one came out meanwhile, the banner shows it.
+            if (Settings.Get(Settings.AppAutoUpdateCheck, true) && due && !IsBusy)
                 await Check(quietly: true);
             await Task.Delay(TimeSpan.FromHours(1));
         }
@@ -152,11 +155,18 @@ public sealed partial class AppUpdater
 
     public async Task Check(bool quietly = false)
     {
-        if (IsBusy || LatestApi is not { } api) return;
-        State = new UpdateState.Checking();
+        if (IsBusy || isChecking || LatestApi is not { } api) return;
+        isChecking = true;
+        // A found update stays in the banner during a quiet check.
+        var pending = AvailableRelease;
+        if (!(quietly && pending != null)) State = new UpdateState.Checking();
         try
         {
-            var release = await LatestRelease(api);
+            var fetched = await LatestRelease(api);
+            // The user started installing while a quiet check ran: the state is theirs.
+            if (IsInstalling) return;
+            // On a quiet check, if the latest release's package isn't uploaded yet (null) the pending one still holds.
+            var release = quietly && pending != null && (fetched == null || IsNewer(pending.Version, fetched.Version)) ? pending : fetched;
             LastCheck = DateTimeOffset.Now;
             Settings.Set(Settings.AppUpdateLastCheck, LastCheck);
             if (release == null || !IsNewer(release.Version, CurrentVersion))
@@ -173,8 +183,10 @@ public sealed partial class AppUpdater
         }
         catch (Exception error)
         {
-            State = quietly ? new UpdateState.Idle() : new UpdateState.Failed(error.Message);
+            if (IsInstalling) return;
+            State = quietly ? pending != null ? new UpdateState.Available(pending) : new UpdateState.Idle() : new UpdateState.Failed(error.Message);
         }
+        finally { isChecking = false; }
     }
 
     public static bool IsNewer(string candidate, string other)
@@ -249,6 +261,16 @@ public sealed partial class AppUpdater
         }
         var cts = download = new CancellationTokenSource();
         State = new UpdateState.Downloading(release, 0);
+        // The banner may have waited for days (1.10.5 found, then 1.10.6 came out): install the newest, not one by one.
+        try
+        {
+            if (LatestApi is { } api && await LatestRelease(api) is { } latest && IsNewer(latest.Version, release.Version))
+            {
+                release = latest;
+                State = new UpdateState.Downloading(release, 0);
+            }
+        }
+        catch { }
         try
         {
             var staged = await Download(release, cts.Token);

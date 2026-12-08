@@ -13,7 +13,20 @@ public static class Settings
     public static event Action<string>? Changed;
 
     static readonly string FilePath = Path.Combine(AppFolders.Support, "settings.json");
+    /// <summary>No settings file yet: a fresh install (read before anything is written).</summary>
+    static readonly bool IsFirstRun = !File.Exists(FilePath);
     static readonly JsonObject Values = Load();
+
+    /// <summary>A fresh install's defaults: start at sign-in and notifications on, total speed in the tray off. Settings
+    /// of people who had an earlier version are left alone. True when this is the first run.</summary>
+    public static bool ApplyFirstRunDefaults()
+    {
+        if (!IsFirstRun || Values[FirstRunDefaultsApplied] != null) return false;
+        Values[ShowSpeedInTray] = false;
+        foreach (var key in new[] { NotifyOnAdd, NotifyOnFinish, NotifyOnFail }) Values[key] = true;
+        Set(FirstRunDefaultsApplied, true);
+        return true;
+    }
 
     static JsonObject Load()
     {
@@ -65,6 +78,7 @@ public static class Settings
 
     // Keys (same names as the macOS app).
     public const string ShowSpeedInTray = "showSpeedInMenuBar";
+    const string FirstRunDefaultsApplied = "firstRunDefaultsApplied";
     public const string GlobalLimitEnabledKey = "globalLimitEnabled";
     public const string GlobalLimitMBKey = "globalLimitMB";
     public const double DefaultGlobalLimitMB = 10;

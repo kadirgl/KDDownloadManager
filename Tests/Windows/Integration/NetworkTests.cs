@@ -273,6 +273,47 @@ public class UpdaterTests : IDisposable
     }
 
     [Fact]
+    public async Task InstallsNewestNotPending()
+    {
+        // 1.10.5 bulundu, band açıkken 1.10.6 çıktı: kurulum sırayla değil en yenisini indirmeli.
+        var arch = AppUpdater.Architecture;
+        string Setup(string v) => $"KDDownloadManager-Windows-{arch}-{v}-Setup.exe";
+        Release("v99.7.0", Setup("99.7.0"), Setup("99.7.0") + ".sig");
+        await AppUpdater.Shared.Check();
+        Assert.Equal("99.7.0", AppUpdater.Shared.AvailableRelease?.Version);
+
+        Release("v99.8.0", Setup("99.8.0"), Setup("99.8.0") + ".sig");
+        var data = TestServer.Pattern(10_000, 3);
+        server.Route("/dl/" + Setup("99.8.0"), TestServer.Response.File(data));
+        server.Route("/dl/" + Setup("99.8.0") + ".sig", TestServer.Response.Text(Convert.ToBase64String(Sign(data))));
+        AppUpdater.Shared.Install();
+        Assert.True(await TestEnvironment.WaitUntil(() => AppUpdater.Shared.State is AppUpdater.UpdateState.Failed, 30));
+        Assert.NotEmpty(server.RequestsTo("/dl/" + Setup("99.8.0") + ".sig"));
+        Assert.Empty(server.RequestsTo("/dl/" + Setup("99.7.0") + ".sig"));
+    }
+
+    [Fact]
+    public async Task QuietCheckRefreshesPending()
+    {
+        var arch = AppUpdater.Architecture;
+        string Setup(string v) => $"KDDownloadManager-Windows-{arch}-{v}-Setup.exe";
+        Release("v99.9.0", Setup("99.9.0"), Setup("99.9.0") + ".sig");
+        await AppUpdater.Shared.Check();
+        Release("v99.10.0", Setup("99.10.0"), Setup("99.10.0") + ".sig");
+        await AppUpdater.Shared.Check(quietly: true);
+        Assert.Equal("99.10.0", AppUpdater.Shared.AvailableRelease?.Version);
+
+        // The newest release's Windows package isn't uploaded yet (release-windows.sh runs later): the pending one stays.
+        Release("v99.11.0", "KDDownloadManager-99.11.0.zip", "KDDownloadManager-99.11.0.zip.sig");
+        await AppUpdater.Shared.Check(quietly: true);
+        Assert.Equal("99.10.0", AppUpdater.Shared.AvailableRelease?.Version);
+
+        server.Route("/releases/latest", TestServer.Response.Code(500));
+        await AppUpdater.Shared.Check(quietly: true);
+        Assert.Equal("99.10.0", AppUpdater.Shared.AvailableRelease?.Version);
+    }
+
+    [Fact]
     public async Task DownloadRedrawsAtMostOncePerPercent()
     {
         // 1.9.x'te her okumada (~16 KB) durum değişiyor, Ayarlar sayfası baştan çiziliyordu; 100+ MB'lık kurulumda

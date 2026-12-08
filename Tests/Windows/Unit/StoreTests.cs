@@ -193,4 +193,45 @@ public class StoreTests
         store.Cancel(store.Items[0]);
         Assert.Single(archive.Load());
     }
+
+    /// <summary>A fake browser folder whose profile settings don't show the extension, written just now.</summary>
+    static BrowserExtension.Browser FakeBrowser(string name, string[] signal)
+    {
+        var data = Path.Combine(TestEnvironment.Scratch(), "User Data");
+        Directory.CreateDirectory(Path.Combine(data, "Default"));
+        File.WriteAllText(Path.Combine(data, "Default", "Preferences"), """{"extensions":{"settings":{}}}""");
+        return new BrowserExtension.Browser(name, "x.exe", "kd-no-such-process", "chrome://extensions", data, signal);
+    }
+
+    [Fact]
+    public async Task SignalProvesInstalled()
+    {
+        // Opera GX, Yandex…: the extension says hello, but its entry isn't found in the profile settings written since.
+        store.ExtensionDidConnect("Opera GX Test");
+        await Task.Delay(20);
+        var gx = FakeBrowser("Opera GX Test", ["Opera GX Test"]);
+        Assert.Equal(BrowserExtension.InstallState.NotInstalled, BrowserExtension.InstallInfo(gx).State);
+        Assert.Equal(ExtensionStatus.Kind.Connected, ExtensionStatus.Of(store, gx, [gx]).kind);
+        // Once the signal is old the profile settings count again.
+        Assert.Equal(ExtensionStatus.Kind.NotInstalled, ExtensionStatus.Of(store, gx, [gx], DateTimeOffset.Now.AddMinutes(10)).kind);
+    }
+
+    [Fact]
+    public async Task SharedSignalNeedsProfile()
+    {
+        // Chrome and Chrome Beta report the same name: the signal alone can't tell which has the extension.
+        store.ExtensionDidConnect("Chrome Test");
+        await Task.Delay(20);
+        var stable = FakeBrowser("Chrome Test", ["Chrome Test"]);
+        var beta = FakeBrowser("Chrome Test Beta", ["Chrome Test"]);
+        Assert.NotNull(ExtensionStatus.LastSignal(store, beta));
+        Assert.Equal(ExtensionStatus.Kind.NotInstalled, ExtensionStatus.Of(store, beta, [stable, beta]).kind);
+    }
+
+    [Fact]
+    public void NoBannerWhenAnySignal()
+    {
+        store.ExtensionDidConnect("Dia Test");
+        Assert.Null(ExtensionStatus.Problem(store));
+    }
 }

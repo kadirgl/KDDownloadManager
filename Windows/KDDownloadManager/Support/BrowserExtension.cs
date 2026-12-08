@@ -13,8 +13,12 @@ namespace KDDownloadManager;
 /// </summary>
 public static class BrowserExtension
 {
-    public sealed record Browser(string Name, string Exe, string ProcessName, string ExtensionsPage, string DataFolder)
+    /// <param name="SignalNames">Names the extension reports from this browser (navigator.userAgentData brand; Beta/Canary
+    /// channels report the stable one's, brandless browsers <see cref="UnnamedBrowser"/>).</param>
+    public sealed record Browser(string Name, string Exe, string ProcessName, string ExtensionsPage, string DataFolder, string[]? SignalNames = null)
     {
+        public string[] Signals => SignalNames ?? [Name];
+
         public bool IsRunning => Process.GetProcessesByName(ProcessName).Length > 0;
     }
 
@@ -56,19 +60,36 @@ public static class BrowserExtension
     static readonly string Local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
     static readonly string Roaming = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
 
-    static readonly (string name, string exe, string page, string data)[] Candidates =
-    [
-        ("Google Chrome", "chrome.exe", "chrome://extensions", Path.Combine(Local, @"Google\Chrome\User Data")),
-        ("Microsoft Edge", "msedge.exe", "edge://extensions", Path.Combine(Local, @"Microsoft\Edge\User Data")),
-        ("Brave", "brave.exe", "brave://extensions", Path.Combine(Local, @"BraveSoftware\Brave-Browser\User Data")),
-        ("Vivaldi", "vivaldi.exe", "vivaldi://extensions", Path.Combine(Local, @"Vivaldi\User Data")),
-        ("Opera", "opera.exe", "opera://extensions", Path.Combine(Roaming, @"Opera Software\Opera Stable")),
-        ("Chromium", "chrome.exe", "chrome://extensions", Path.Combine(Local, @"Chromium\User Data")),
-    ];
+    static readonly string ProgramFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+    static readonly string ProgramFilesX86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
 
     /// <summary>Browsers that report themselves without a brand name.</summary>
     public const string UnnamedBrowser = "Chromium tabanlı tarayıcı";
-    public static readonly HashSet<string> UnnamedBrowsers = ["Vivaldi", "Chromium"];
+
+    /// <summary>
+    /// Known Chromium browsers. <c>exe</c> is looked up in App Paths (stable channels register it); <c>folders</c> are
+    /// the usual install folders, relative to Program Files / Program Files (x86) / %LOCALAPPDATA% — per-user installs
+    /// (Opera, Opera GX, Vivaldi, Yandex) and Beta/Dev/Canary channels often don't register App Paths at all.
+    /// </summary>
+    static readonly (string name, string exe, string[] folders, string page, string data, string[] signal)[] Candidates =
+    [
+        ("Google Chrome", "chrome.exe", [@"Google\Chrome\Application"], "chrome://extensions", Path.Combine(Local, @"Google\Chrome\User Data"), ["Google Chrome"]),
+        ("Google Chrome Beta", "chrome.exe", [@"Google\Chrome Beta\Application"], "chrome://extensions", Path.Combine(Local, @"Google\Chrome Beta\User Data"), ["Google Chrome"]),
+        ("Google Chrome Dev", "chrome.exe", [@"Google\Chrome Dev\Application"], "chrome://extensions", Path.Combine(Local, @"Google\Chrome Dev\User Data"), ["Google Chrome"]),
+        ("Google Chrome Canary", "chrome.exe", [@"Google\Chrome SxS\Application"], "chrome://extensions", Path.Combine(Local, @"Google\Chrome SxS\User Data"), ["Google Chrome"]),
+        ("Microsoft Edge", "msedge.exe", [@"Microsoft\Edge\Application"], "edge://extensions", Path.Combine(Local, @"Microsoft\Edge\User Data"), ["Microsoft Edge"]),
+        ("Microsoft Edge Beta", "msedge.exe", [@"Microsoft\Edge Beta\Application"], "edge://extensions", Path.Combine(Local, @"Microsoft\Edge Beta\User Data"), ["Microsoft Edge"]),
+        ("Microsoft Edge Dev", "msedge.exe", [@"Microsoft\Edge Dev\Application"], "edge://extensions", Path.Combine(Local, @"Microsoft\Edge Dev\User Data"), ["Microsoft Edge"]),
+        ("Microsoft Edge Canary", "msedge.exe", [@"Microsoft\Edge SxS\Application"], "edge://extensions", Path.Combine(Local, @"Microsoft\Edge SxS\User Data"), ["Microsoft Edge"]),
+        ("Brave", "brave.exe", [@"BraveSoftware\Brave-Browser\Application"], "brave://extensions", Path.Combine(Local, @"BraveSoftware\Brave-Browser\User Data"), ["Brave"]),
+        ("Brave Beta", "brave.exe", [@"BraveSoftware\Brave-Browser-Beta\Application"], "brave://extensions", Path.Combine(Local, @"BraveSoftware\Brave-Browser-Beta\User Data"), ["Brave"]),
+        ("Brave Nightly", "brave.exe", [@"BraveSoftware\Brave-Browser-Nightly\Application"], "brave://extensions", Path.Combine(Local, @"BraveSoftware\Brave-Browser-Nightly\User Data"), ["Brave"]),
+        ("Vivaldi", "vivaldi.exe", [@"Vivaldi\Application"], "vivaldi://extensions", Path.Combine(Local, @"Vivaldi\User Data"), [UnnamedBrowser]),
+        ("Opera", "opera.exe", [@"Programs\Opera", "Opera"], "opera://extensions", Path.Combine(Roaming, @"Opera Software\Opera Stable"), ["Opera"]),
+        ("Opera GX", "opera.exe", [@"Programs\Opera GX", "Opera GX"], "opera://extensions", Path.Combine(Roaming, @"Opera Software\Opera GX Stable"), ["Opera GX"]),
+        ("Yandex Browser", "browser.exe", [@"Yandex\YandexBrowser\Application"], "browser://extensions", Path.Combine(Local, @"Yandex\YandexBrowser\User Data"), ["YaBrowser", "Yandex"]),
+        ("Chromium", "chrome.exe", [@"Chromium\Application"], "chrome://extensions", Path.Combine(Local, @"Chromium\User Data"), [UnnamedBrowser]),
+    ];
 
     static (DateTimeOffset date, List<Browser> browsers)? cache;
 
@@ -78,16 +99,33 @@ public static class BrowserExtension
         {
             if (cache is { } c && DateTimeOffset.Now - c.date < TimeSpan.FromSeconds(30)) return c.browsers;
             var browsers = new List<Browser>();
-            foreach (var (name, exe, page, data) in Candidates)
+            foreach (var (name, exe, folders, page, data, signal) in Candidates)
             {
-                var path = name == "Chromium" ? (Directory.Exists(data) ? FindExe(exe) : null) : FindExe(exe);
+                // The usual install folder first: App Paths names only the stable channel (chrome.exe of Beta and Canary
+                // would resolve to Chrome's).
+                var path = FindInFolders(exe, folders);
+                if (path == null && (name is "Google Chrome" or "Microsoft Edge" or "Brave" or "Vivaldi" or "Opera" or "Yandex Browser"
+                                     || (name == "Chromium" && Directory.Exists(data))))
+                    path = FindExe(exe);
                 if (name == "Google Chrome" && path != null && !Directory.Exists(Path.Combine(Local, @"Google\Chrome")) && path.Contains("Chromium")) path = null;
-                if (path != null && !browsers.Any(b => b.Exe == path))
-                    browsers.Add(new Browser(name, path, Path.GetFileNameWithoutExtension(exe), page, data));
+                if (path != null && !browsers.Any(b => string.Equals(b.Exe, path, StringComparison.OrdinalIgnoreCase)))
+                    browsers.Add(new Browser(name, path, Path.GetFileNameWithoutExtension(exe), page, data, signal));
             }
             cache = (DateTimeOffset.Now, browsers);
             return browsers;
         }
+    }
+
+    static string? FindInFolders(string exe, string[] folders)
+    {
+        foreach (var root in new[] { ProgramFiles, ProgramFilesX86, Local })
+            foreach (var folder in folders)
+            {
+                if (string.IsNullOrEmpty(root)) continue;
+                var path = Path.Combine(root, folder, exe);
+                if (File.Exists(path)) return path;
+            }
+        return null;
     }
 
     static string? FindExe(string exe)

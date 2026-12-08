@@ -20,6 +20,7 @@ struct KDDownloadManagerApp: App {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     /// SwiftUI sahneyi açılış bildiriminden önce de kurabildiği için ayar taşıma burada, ilk erişimde yapılıyor.
     lazy var store: DownloadStore = {
+        SettingsKey.applyFirstRunDefaults()
         SettingsKey.importDevelopmentSettings()
         #if DEBUG
         if DebugPanel.screen != nil {
@@ -59,8 +60,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Ekran denetimi araçları yalnızca Dock'ta görünen uygulamaları tanıyor (arayüz denemeleri için).
         if ProcessInfo.processInfo.environment["KD_DEMO_DOCK"] != nil { NSApp.setActivationPolicy(.regular) }
         #endif
+        SettingsKey.applyFirstRunDefaults()
+        SettingsKey.importDevelopmentSettings()
         // Kurulum diskinin içinden açıldıysa önce Uygulamalar'a taşımayı öner; taşınırsa oradaki kopya açılır.
         if ApplicationsMover.offerIfNeeded() { return }
+        // İlk kurulumda oturum açınca başlat; geçici (AppTranslocation) bir yoldan açıldıysa kayıt o yolu tutardı,
+        // kalıcı yerden açılınca yapılır.
+        if UserDefaults.standard.bool(forKey: SettingsKey.launchAtLoginPending), LaunchAtLogin.isAvailable,
+           !Bundle.main.bundlePath.contains("/AppTranslocation/"), !Bundle.main.bundlePath.hasPrefix("/Volumes/") {
+            try? LaunchAtLogin.set(true)
+            UserDefaults.standard.removeObject(forKey: SettingsKey.launchAtLoginPending)
+        }
         _ = AppLanguage.launchChoice
         Notifier.shared.setUp()
         AppTheme.apply()

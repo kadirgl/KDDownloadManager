@@ -44,6 +44,7 @@ final class AppUpdater {
     private static let maximumSize: Int64 = 600 * 1024 * 1024
 
     private var downloadTask: Task<Void, Never>?
+    private var isChecking = false
 
     // MARK: - Ayarlar
 
@@ -108,6 +109,13 @@ final class AppUpdater {
         }
     }
 
+    private var isInstalling: Bool {
+        switch state {
+        case .downloading, .installing: true
+        default: false
+        }
+    }
+
     var availableRelease: Release? {
         if case .available(let release) = state { return release }
         return nil
@@ -116,14 +124,15 @@ final class AppUpdater {
     // MARK: - Denetim
 
     /// Açılışta ve sonra günde bir: ayar açıksa sessizce denetler. Yeni sürüm bulunursa bildirim gönderilir
-    /// (her sürüm için bir kez) ve listenin üstünde band çıkar.
+    /// (her sürüm için bir kez) ve listenin üstünde band çıkar. Bulunmuş ama kurulmamış bir sürüm varken de denetlenir:
+    /// arada daha yenisi çıktıysa band onu gösterir.
     func startAutomaticChecks() {
         guard Self.isAvailable else { return }
         Task {
             while true {
                 let enabled = UserDefaults.standard.object(forKey: SettingsKey.appAutoUpdateCheck) as? Bool ?? true
                 let due = lastCheck.map { Date().timeIntervalSince($0) >= Self.automaticInterval } ?? true
-                if enabled, due, !isBusy, availableRelease == nil {
+                if enabled, due, !isBusy {
                     await check(quietly: true)
                 }
                 try? await Task.sleep(for: .seconds(3600))
@@ -132,12 +141,21 @@ final class AppUpdater {
     }
 
     func check(quietly: Bool = false) async {
-        guard !isBusy, let api = Self.latestAPI else { return }
-        state = .checking
+        guard !isBusy, !isChecking, let api = Self.latestAPI else { return }
+        isChecking = true
+        defer { isChecking = false }
+        // Bulunmuş sürüm sessiz denetim boyunca bandda kalır.
+        let pending = availableRelease
+        if !(quietly && pending != nil) { state = .checking }
         do {
-            let release = try await Self.latestRelease(from: api)
+            let fetched = try await Self.latestRelease(from: api)
+            // Sessiz denetim sürerken kullanıcı kurmaya başladıysa durum onun.
+            if isInstalling { return }
             lastCheck = Date()
             UserDefaults.standard.set(lastCheck, forKey: SettingsKey.appUpdateLastCheck)
+            // Sessiz denetimde son sürümün paketi henüz yüklenmemişse (nil) bekleyen sürüm geçerli kalır.
+            let release = [fetched, quietly ? pending : nil].compactMap { $0 }
+                .max { Self.isNewer($1.version, than: $0.version) }
             guard let release, Self.isNewer(release.version, than: Self.currentVersion) else {
                 state = .upToDate
                 return
@@ -149,8 +167,9 @@ final class AppUpdater {
                 Notifier.shared.updateAvailable(release.version)
             }
         } catch {
-            // Sessiz denetimde (ağ yok vb.) hata gösterilmez; bir sonraki denemede.
-            state = quietly ? .idle : .failed(error.localizedDescription)
+            if isInstalling { return }
+            // Sessiz denetimde (ağ yok vb.) hata gösterilmez; bir sonraki denemede. Bulunmuş sürüm kalır.
+            state = quietly ? pending.map { .available($0) } ?? .idle : .failed(error.localizedDescription)
         }
     }
 
@@ -216,13 +235,20 @@ final class AppUpdater {
     // MARK: - Kurulum
 
     func install() {
-        guard let release = availableRelease else { return }
+        guard let found = availableRelease else { return }
         if let problem = Self.installProblem {
             state = .failed(problem)
             return
         }
-        state = .downloading(release, progress: 0)
+        state = .downloading(found, progress: 0)
         downloadTask = Task {
+            var release = found
+            // Band günlerce açık kalmış olabilir (1.10.5 bulundu, sonra 1.10.6 çıktı): sırayla değil, en yenisi kurulur.
+            if let api = Self.latestAPI, let latest = try? await Self.latestRelease(from: api),
+               Self.isNewer(latest.version, than: release.version) {
+                release = latest
+                state = .downloading(release, progress: 0)
+            }
             do {
                 let staged = try await download(release)
                 state = .installing(release)

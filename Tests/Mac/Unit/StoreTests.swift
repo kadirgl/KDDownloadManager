@@ -252,4 +252,44 @@ struct StoreTests {
         store.cancel(store.items[0])
         #expect(archive.load().count == 2)
     }
+
+    /// Profil ayarları eklentiyi göstermeyen (eklenti yok, okunamayan ya da başka düzende profil) ve az önce yazılmış
+    /// sahte bir tarayıcı klasörü.
+    private func browser(_ name: String, signal: [String]) throws -> BrowserExtension.Browser {
+        let data = TestEnvironment.scratch(name).appendingPathComponent("User Data", isDirectory: true)
+        let profile = data.appendingPathComponent("Default", isDirectory: true)
+        try FileManager.default.createDirectory(at: profile, withIntermediateDirectories: true)
+        try Data(#"{"extensions":{"settings":{}}}"#.utf8).write(to: profile.appendingPathComponent("Preferences"))
+        return BrowserExtension.Browser(name: name, appURL: URL(fileURLWithPath: "/Applications/\(name).app"),
+                                        bundleID: "test.\(name)", extensionsPage: "chrome://extensions",
+                                        dataFolder: data, signalNames: signal)
+    }
+
+    @Test("Eklentiden yeni sinyal geldiyse profil ayarlarında görünmese de 'bağlı' (Opera GX, Yandex…)")
+    func signalProvesInstalled() async throws {
+        store.extensionDidConnect("Opera GX Test")
+        try await Task.sleep(for: .milliseconds(20))
+        // Tarayıcı ayarlarını sinyalden sonra yeniden yazdı ve eklentiyi orada bulamıyoruz.
+        let gx = try browser("Opera GX Test", signal: ["Opera GX Test"])
+        #expect(BrowserExtension.installInfo(in: gx).state == .notInstalled)
+        #expect(store.extensionStatus(for: gx, browsers: [gx]) == .connected)
+        // Sinyal eskiyince yine profil ayarları geçerli.
+        #expect(store.extensionStatus(for: gx, now: Date().addingTimeInterval(600), browsers: [gx]) == .notInstalled)
+    }
+
+    @Test("Aynı adı bildiren iki tarayıcıda (Chrome ve Chrome Beta) sinyal tek başına yetmez, profil ayarları karar verir")
+    func sharedSignalNeedsProfile() async throws {
+        store.extensionDidConnect("Chrome Test")
+        try await Task.sleep(for: .milliseconds(20))
+        let stable = try browser("Chrome Test", signal: ["Chrome Test"])
+        let beta = try browser("Chrome Test Beta", signal: ["Chrome Test"])
+        #expect(store.lastSignal(from: beta) != nil)
+        #expect(store.extensionStatus(for: beta, browsers: [stable, beta]) == .notInstalled)
+    }
+
+    @Test("Listede olmayan bir tarayıcıdan sinyal geliyorsa 'eklenti kurulu değil' bandı çıkmaz")
+    func noBannerWhenAnySignal() {
+        store.extensionDidConnect("Dia Test")
+        #expect(store.extensionProblem() == nil)
+    }
 }

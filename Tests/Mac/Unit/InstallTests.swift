@@ -23,6 +23,39 @@ struct InstallTests {
                                                  volumeIsReadOnly: false))
     }
 
+    @Test("Yeni kurulumda oturum açınca başlat ve bildirimler açık, toplam hız kapalı; eski kurulumun ayarına dokunulmaz")
+    func firstRunDefaults() throws {
+        // Yalnızca o alana yazılanlar okunur (testlerin argüman alanı bildirimleri kapatıyor, araya girmesin).
+        func written(_ name: String) -> [String: Any] { UserDefaults.standard.persistentDomain(forName: name) ?? [:] }
+
+        let name = "KDFirstRun-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        SettingsKey.applyFirstRunDefaults(defaults, packaged: true)
+        defaults.synchronize()
+        #expect(written(name)[SettingsKey.showSpeedInMenuBar] as? Bool == false)
+        #expect(written(name)[SettingsKey.launchAtLoginPending] as? Bool == true)
+        for key in [SettingsKey.notifyOnAdd, SettingsKey.notifyOnFinish, SettingsKey.notifyOnFail] {
+            #expect(written(name)[key] as? Bool == true)
+        }
+
+        // Önceki sürümü kurulu: ayarlarına dokunulmaz.
+        let upgrade = "KDUpgrade-\(UUID().uuidString)"
+        let old = try #require(UserDefaults(suiteName: upgrade))
+        defer { old.removePersistentDomain(forName: upgrade) }
+        old.set(true, forKey: SettingsKey.importedDevelopmentSettings)
+        SettingsKey.applyFirstRunDefaults(old, packaged: true)
+        old.synchronize()
+        #expect(Set(written(upgrade).keys) == [SettingsKey.importedDevelopmentSettings])
+
+        // swift run / testler: hiç dokunulmaz.
+        let development = "KDDev-\(UUID().uuidString)"
+        let dev = try #require(UserDefaults(suiteName: development))
+        defer { dev.removePersistentDomain(forName: development) }
+        SettingsKey.applyFirstRunDefaults(dev, packaged: false)
+        #expect(written(development).isEmpty)
+    }
+
     @Test("DMG betiği ile arka plan çizimi aynı pencere ve ikon yerlerini kullanıyor")
     func layoutMatches() throws {
         let repo = TestEnvironment.repository
