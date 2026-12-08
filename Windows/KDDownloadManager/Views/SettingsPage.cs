@@ -255,25 +255,24 @@ public sealed class SettingsPage : UserControl
             {
                 ExtensionStatus.Kind.Connected => (L.T("Bağlı"), Theme.Success),
                 ExtensionStatus.Kind.NotInstalled => (L.T("Kurulu değil"), Theme.Error),
-                ExtensionStatus.Kind.Disabled => (L.T("Eklenti kapalı (devre dışı)"), Theme.Error),
                 ExtensionStatus.Kind.BrowserClosed => (L.T("Tarayıcı kapalı") + ago, Microsoft.UI.Colors.Gray),
                 _ => (L.T("Bağlı değil") + ago, Theme.Error),
             };
             var grid = new Grid { ColumnSpacing = 10 };
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            var install = BrowserExtension.InstallInfo(browser);
+            var (fromStore, unpacked) = ExtensionStatus.Copies(store, browser);
             var texts = Ui.Column(2, Ui.Text(browser.Name, 13.5, FontWeights.SemiBold),
                 Ui.Row(5, new Border { Width = 7, Height = 7, CornerRadius = new CornerRadius(4), Background = Theme.Brush(color) }, Ui.Secondary(text, 12)));
             grid.Children.Add(texts);
             var captured = browser;
-            if (BrowserExtension.StoreUrl != null && install.Unpacked)
+            if (BrowserExtension.StoreUrl != null && unpacked)
             {
                 // Moving from the developer-mode copy to the store copy; with both, pages get two Download buttons.
-                texts.Children.Add(Ui.Secondary(install.FromStore
+                texts.Children.Add(Ui.Secondary(fromStore
                     ? L.T("Eklentinin iki kopyası kurulu. Uzantılar sayfasından geliştirici modundaki kopyayı kaldırın.")
                     : L.T("Geliştirici modundan yüklenen kopya kullanılıyor. Mağaza sürümünü kurup bunu kaldırın; mağaza sürümünü tarayıcı kendisi günceller."), 11, wrap: true));
-                var action = install.FromStore
+                var action = fromStore
                     ? Ui.Pill(L.T("Uzantılar"), () => BrowserExtension.OpenExtensionsPage(captured), height: 28, fontSize: 12)
                     : Ui.Pill(L.T("Mağazadan kur"), () => BrowserExtension.OpenStorePage(captured), height: 28, fontSize: 12);
                 Grid.SetColumn(action, 1);

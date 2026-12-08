@@ -96,7 +96,7 @@ public partial class App : Application
         Settings.Changed += key => { if (key == Settings.ShowSpeedInTray) UpdateIcon(); };
         UpdateIcon();
 
-        bridge = new ExtensionBridge(requests => store.Add(requests), browser => store.ExtensionDidConnect(browser));
+        bridge = new ExtensionBridge(requests => store.Add(requests), (browser, unpacked) => store.ExtensionDidConnect(browser, unpacked));
         bridge.Start();
 
         // yt-dlp is updated only with the app; copies older versions downloaded by themselves are deleted.

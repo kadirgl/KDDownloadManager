@@ -514,8 +514,12 @@ public sealed class DownloadStore : INotifyPropertyChanged
 
     public static void Reveal(DownloadItem item) => Shell.Reveal(item.Destination, item.Folder);
 
-    public void ExtensionDidConnect(string browser)
+    /// <summary>When each browser's store copy / developer-mode copy of the extension last said hello (this run).</summary>
+    public readonly Dictionary<string, DateTimeOffset> StoreCopySeen = new(), UnpackedCopySeen = new();
+
+    public void ExtensionDidConnect(string browser, bool unpacked = false)
     {
+        (unpacked ? UnpackedCopySeen : StoreCopySeen)[browser] = DateTimeOffset.Now;
         if (Route == Route.Onboarding && !PanelVisible)
         {
             Route = Route.List;

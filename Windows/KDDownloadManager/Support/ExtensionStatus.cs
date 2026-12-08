@@ -5,7 +5,7 @@ namespace KDDownloadManager;
 /// <summary>Whether the extension is connected in each browser (macOS: DownloadStore.extensionStatus).</summary>
 public static class ExtensionStatus
 {
-    public enum Kind { Connected, BrowserClosed, NotConnected, Disabled, NotInstalled }
+    public enum Kind { Connected, BrowserClosed, NotConnected, NotInstalled }
     public enum ProblemKind { NotInstalled, NotConnected }
 
     /// <summary>The extension says hello once a minute; a little slack before it counts as gone.</summary>
@@ -18,30 +18,24 @@ public static class ExtensionStatus
             .Max();
 
     /// <summary>
-    /// A recent signal proves the extension is installed and on (a removed or disabled one sends none), even when the
-    /// profile settings don't show it (unreadable profile, unfamiliar folder layout). If another installed browser
-    /// reports the same name (Chrome and Chrome Beta) the signal could be from either; then the profile settings, where
-    /// a removal shows at once, come first.
+    /// Only the extension's own signal counts; the app doesn't read browser profiles. A recent one means installed and
+    /// on (a removed or disabled extension sends none); an old one means it was set up there but isn't answering now.
+    /// Channels that report the same name (Chrome and Chrome Beta) share their signal.
     /// </summary>
-    public static (Kind kind, DateTimeOffset? seen) Of(DownloadStore store, BrowserExtension.Browser browser,
-        IReadOnlyList<BrowserExtension.Browser>? browsers = null, DateTimeOffset? now = null)
+    public static (Kind kind, DateTimeOffset? seen) Of(DownloadStore store, BrowserExtension.Browser browser, DateTimeOffset? now = null)
     {
         var seen = LastSignal(store, browser);
-        var recent = seen is { } s && (now ?? DateTimeOffset.Now) - s < ConnectedWindow;
-        var sharing = (browsers ?? BrowserExtension.InstalledBrowsers)
-            .Any(b => b.Name != browser.Name && b.Signals.Intersect(browser.Signals).Any());
-        if (recent && !sharing) return (Kind.Connected, seen);
-        var (state, written, _, _) = BrowserExtension.InstallInfo(browser);
-        switch (state)
-        {
-            case BrowserExtension.InstallState.NotInstalled or BrowserExtension.InstallState.Disabled:
-                if (recent && written is { } w && seen > w) return (Kind.Connected, seen);
-                return (state == BrowserExtension.InstallState.Disabled ? Kind.Disabled : Kind.NotInstalled, seen);
-            case BrowserExtension.InstallState.Unknown when seen == null:
-                return (Kind.NotInstalled, seen);
-        }
-        if (recent) return (Kind.Connected, seen);
+        if (seen == null) return (Kind.NotInstalled, null);
+        if ((now ?? DateTimeOffset.Now) - seen < ConnectedWindow) return (Kind.Connected, seen);
         return (browser.IsRunning ? Kind.NotConnected : Kind.BrowserClosed, seen);
+    }
+
+    /// <summary>Which copies of the extension answered from this browser lately (store, developer-mode).</summary>
+    public static (bool fromStore, bool unpacked) Copies(DownloadStore store, BrowserExtension.Browser browser, DateTimeOffset? now = null)
+    {
+        bool Recent(Dictionary<string, DateTimeOffset> seen) => browser.Signals.Prepend(browser.Name)
+            .Any(name => seen.TryGetValue(name, out var date) && (now ?? DateTimeOffset.Now) - date < ConnectedWindow);
+        return (Recent(store.StoreCopySeen), Recent(store.UnpackedCopySeen));
     }
 
     public static ProblemKind? Problem(DownloadStore store)
@@ -49,8 +43,8 @@ public static class ExtensionStatus
         // A recent signal from any browser (unlisted ones too: Dia, Comet…) means the extension works.
         if (store.ExtensionSeen.Values.Any(seen => DateTimeOffset.Now - seen < ConnectedWindow)) return null;
         var statuses = BrowserExtension.InstalledBrowsers.Select(b => Of(store, b).kind).ToList();
-        if (statuses.Count == 0 || statuses.Contains(Kind.Connected)) return null;
-        if (statuses.All(k => k is Kind.NotInstalled or Kind.Disabled)) return ProblemKind.NotInstalled;
+        if (statuses.Count == 0) return null;
+        if (statuses.All(k => k is Kind.NotInstalled)) return ProblemKind.NotInstalled;
         if (statuses.Contains(Kind.NotConnected)) return ProblemKind.NotConnected;
         return null;
     }

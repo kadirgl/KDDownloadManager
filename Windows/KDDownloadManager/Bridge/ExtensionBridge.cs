@@ -33,7 +33,7 @@ public sealed class ExtensionBridge
     const int MaxBodySize = 1024 * 1024;
 
     readonly Action<List<DownloadRequest>> onAdd;
-    readonly Action<string> onHello;
+    readonly Action<string, bool> onHello;
     readonly SynchronizationContext ui;
     TcpListener? listener;
 
@@ -45,7 +45,7 @@ public sealed class ExtensionBridge
 
     public bool IsListening { get; private set; }
 
-    public ExtensionBridge(Action<List<DownloadRequest>> onAdd, Action<string> onHello)
+    public ExtensionBridge(Action<List<DownloadRequest>> onAdd, Action<string, bool> onHello)
     {
         this.onAdd = onAdd;
         this.onHello = onHello;
@@ -182,7 +182,8 @@ public sealed class ExtensionBridge
             {
                 var hello = Parse(request.Body);
                 var browser = hello?["browser"] is JsonValue b && b.TryGetValue<string>(out var name) ? name[..Math.Min(60, name.Length)] : L.T("Tarayıcı");
-                onHello(browser);
+                // Which copy is talking (store or developer-mode) shows in its origin.
+                onHello(browser, origin == "chrome-extension://" + BrowserExtension.UnpackedExtensionId);
                 var reply = new JsonObject
                 {
                     ["app"] = "KD Download Manager",

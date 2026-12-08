@@ -97,7 +97,7 @@ public class BridgeTests : IDisposable
     {
         Assert.Equal(TestEnvironment.BridgePort, ExtensionBridge.Port);
         SynchronizationContext.SetSynchronizationContext(new SynchronizationContext());
-        bridge = new ExtensionBridge(list => { lock (added) added.Add(list); }, name => { lock (hellos) hellos.Add(name); });
+        bridge = new ExtensionBridge(list => { lock (added) added.Add(list); }, (name, unpacked) => { lock (hellos) hellos.Add(unpacked ? name + " (unpacked)" : name); });
         bridge.Start();
         Assert.True(bridge.IsListening);
     }
@@ -173,6 +173,9 @@ public class BridgeTests : IDisposable
     {
         Assert.Equal(200, (await Call("/hello", """{"browser":"Microsoft Edge","version":"1.9.5"}""")).status);
         Assert.Equal(["Microsoft Edge"], hellos);
+        // The developer-mode copy is told apart by its origin.
+        Assert.Equal(200, (await Call("/hello", """{"browser":"Brave"}""", "chrome-extension://" + BrowserExtension.UnpackedExtensionId)).status);
+        Assert.Equal(["Microsoft Edge", "Brave (unpacked)"], hellos);
         const string cookie = """{"domain":".youtube.com","path":"/","name":"n","value":"v","secure":true}""";
         Assert.Equal(200, (await Call("/cookies", $$"""{"site":"youtube.com","cookieJar":[{{cookie}}]}""")).status);
         Assert.Equal(400, (await Call("/cookies", $$"""{"site":"bank.example","cookieJar":[{{cookie}}]}""")).status);

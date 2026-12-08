@@ -15,7 +15,7 @@ public static class BrowserExtension
 {
     /// <param name="SignalNames">Names the extension reports from this browser (navigator.userAgentData brand; Beta/Canary
     /// channels report the stable one's, brandless browsers <see cref="UnnamedBrowser"/>).</param>
-    public sealed record Browser(string Name, string Exe, string ProcessName, string ExtensionsPage, string DataFolder, string[]? SignalNames = null)
+    public sealed record Browser(string Name, string Exe, string ProcessName, string ExtensionsPage, string[]? SignalNames = null)
     {
         public string[] Signals => SignalNames ?? [Name];
 
@@ -57,153 +57,127 @@ public static class BrowserExtension
         try { Process.Start(new ProcessStartInfo(browser.Exe) { ArgumentList = { browser.ExtensionsPage } }); } catch { }
     }
 
-    static readonly string Local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-    static readonly string Roaming = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-
-    static readonly string ProgramFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
-    static readonly string ProgramFilesX86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
-
     /// <summary>Browsers that report themselves without a brand name.</summary>
     public const string UnnamedBrowser = "Chromium tabanlı tarayıcı";
 
-    /// <summary>
-    /// Known Chromium browsers. <c>exe</c> is looked up in App Paths (stable channels register it); <c>folders</c> are
-    /// the usual install folders, relative to Program Files / Program Files (x86) / %LOCALAPPDATA% — per-user installs
-    /// (Opera, Opera GX, Vivaldi, Yandex) and Beta/Dev/Canary channels often don't register App Paths at all.
-    /// </summary>
-    static readonly (string name, string exe, string[] folders, string page, string data, string[] signal)[] Candidates =
+    /// <summary>Supported browsers in the order they're listed; anything else Windows knows is skipped (Firefox…).</summary>
+    static readonly string[] Order =
     [
-        ("Google Chrome", "chrome.exe", [@"Google\Chrome\Application"], "chrome://extensions", Path.Combine(Local, @"Google\Chrome\User Data"), ["Google Chrome"]),
-        ("Google Chrome Beta", "chrome.exe", [@"Google\Chrome Beta\Application"], "chrome://extensions", Path.Combine(Local, @"Google\Chrome Beta\User Data"), ["Google Chrome"]),
-        ("Google Chrome Dev", "chrome.exe", [@"Google\Chrome Dev\Application"], "chrome://extensions", Path.Combine(Local, @"Google\Chrome Dev\User Data"), ["Google Chrome"]),
-        ("Google Chrome Canary", "chrome.exe", [@"Google\Chrome SxS\Application"], "chrome://extensions", Path.Combine(Local, @"Google\Chrome SxS\User Data"), ["Google Chrome"]),
-        ("Microsoft Edge", "msedge.exe", [@"Microsoft\Edge\Application"], "edge://extensions", Path.Combine(Local, @"Microsoft\Edge\User Data"), ["Microsoft Edge"]),
-        ("Microsoft Edge Beta", "msedge.exe", [@"Microsoft\Edge Beta\Application"], "edge://extensions", Path.Combine(Local, @"Microsoft\Edge Beta\User Data"), ["Microsoft Edge"]),
-        ("Microsoft Edge Dev", "msedge.exe", [@"Microsoft\Edge Dev\Application"], "edge://extensions", Path.Combine(Local, @"Microsoft\Edge Dev\User Data"), ["Microsoft Edge"]),
-        ("Microsoft Edge Canary", "msedge.exe", [@"Microsoft\Edge SxS\Application"], "edge://extensions", Path.Combine(Local, @"Microsoft\Edge SxS\User Data"), ["Microsoft Edge"]),
-        ("Brave", "brave.exe", [@"BraveSoftware\Brave-Browser\Application"], "brave://extensions", Path.Combine(Local, @"BraveSoftware\Brave-Browser\User Data"), ["Brave"]),
-        ("Brave Beta", "brave.exe", [@"BraveSoftware\Brave-Browser-Beta\Application"], "brave://extensions", Path.Combine(Local, @"BraveSoftware\Brave-Browser-Beta\User Data"), ["Brave"]),
-        ("Brave Nightly", "brave.exe", [@"BraveSoftware\Brave-Browser-Nightly\Application"], "brave://extensions", Path.Combine(Local, @"BraveSoftware\Brave-Browser-Nightly\User Data"), ["Brave"]),
-        ("Vivaldi", "vivaldi.exe", [@"Vivaldi\Application"], "vivaldi://extensions", Path.Combine(Local, @"Vivaldi\User Data"), [UnnamedBrowser]),
-        ("Opera", "opera.exe", [@"Programs\Opera", "Opera"], "opera://extensions", Path.Combine(Roaming, @"Opera Software\Opera Stable"), ["Opera"]),
-        ("Opera GX", "opera.exe", [@"Programs\Opera GX", "Opera GX"], "opera://extensions", Path.Combine(Roaming, @"Opera Software\Opera GX Stable"), ["Opera GX"]),
-        ("Yandex Browser", "browser.exe", [@"Yandex\YandexBrowser\Application"], "browser://extensions", Path.Combine(Local, @"Yandex\YandexBrowser\User Data"), ["YaBrowser", "Yandex"]),
-        ("Chromium", "chrome.exe", [@"Chromium\Application"], "chrome://extensions", Path.Combine(Local, @"Chromium\User Data"), [UnnamedBrowser]),
+        "Google Chrome", "Google Chrome Beta", "Google Chrome Dev", "Google Chrome Canary",
+        "Microsoft Edge", "Microsoft Edge Beta", "Microsoft Edge Dev", "Microsoft Edge Canary",
+        "Brave", "Brave Beta", "Brave Nightly", "Vivaldi", "Opera", "Opera GX", "Yandex Browser", "Chromium",
     ];
+
+    /// <summary>
+    /// Which supported browser an executable is, from its file name and install folder. Only the program's path is
+    /// looked at; the app never opens browser profile folders.
+    /// </summary>
+    public static Browser? Classify(string exe)
+    {
+        var path = exe.Replace('/', '\\').ToLowerInvariant();
+        var file = path[(path.LastIndexOf('\\') + 1)..];
+        bool In(string part) => path.Contains(part);
+        Browser Make(string name, string process, string page, params string[] signals) =>
+            new(name, exe, process, page, signals.Length == 0 ? [name] : signals);
+        switch (file)
+        {
+            case "chrome.exe":
+                if (In(@"\chrome sxs\")) return Make("Google Chrome Canary", "chrome", "chrome://extensions", "Google Chrome");
+                if (In(@"\chrome beta\")) return Make("Google Chrome Beta", "chrome", "chrome://extensions", "Google Chrome");
+                if (In(@"\chrome dev\")) return Make("Google Chrome Dev", "chrome", "chrome://extensions", "Google Chrome");
+                if (In(@"\google\chrome\")) return Make("Google Chrome", "chrome", "chrome://extensions");
+                return Make("Chromium", "chrome", "chrome://extensions", UnnamedBrowser);
+            case "msedge.exe":
+                if (In(@"\edge sxs\")) return Make("Microsoft Edge Canary", "msedge", "edge://extensions", "Microsoft Edge");
+                if (In(@"\edge beta\")) return Make("Microsoft Edge Beta", "msedge", "edge://extensions", "Microsoft Edge");
+                if (In(@"\edge dev\")) return Make("Microsoft Edge Dev", "msedge", "edge://extensions", "Microsoft Edge");
+                return Make("Microsoft Edge", "msedge", "edge://extensions");
+            case "brave.exe":
+                if (In("-beta")) return Make("Brave Beta", "brave", "brave://extensions", "Brave");
+                if (In("-nightly")) return Make("Brave Nightly", "brave", "brave://extensions", "Brave");
+                return Make("Brave", "brave", "brave://extensions");
+            case "vivaldi.exe":
+                return Make("Vivaldi", "vivaldi", "vivaldi://extensions", UnnamedBrowser);
+            case "opera.exe" or "launcher.exe" when In("opera"):
+                return In("opera gx") ? Make("Opera GX", "opera", "opera://extensions") : Make("Opera", "opera", "opera://extensions");
+            case "browser.exe" when In("yandex"):
+                return Make("Yandex Browser", "browser", "browser://extensions", "YaBrowser", "Yandex");
+        }
+        return null;
+    }
 
     static (DateTimeOffset date, List<Browser> browsers)? cache;
 
+    /// <summary>
+    /// Installed supported browsers, from Windows' own list of browsers (Clients\StartMenuInternet, which every
+    /// browser and channel registers, per-user installs under HKCU), plus App Paths for the stable channels.
+    /// </summary>
     public static List<Browser> InstalledBrowsers
     {
         get
         {
             if (cache is { } c && DateTimeOffset.Now - c.date < TimeSpan.FromSeconds(30)) return c.browsers;
             var browsers = new List<Browser>();
-            foreach (var (name, exe, folders, page, data, signal) in Candidates)
+            foreach (var exe in RegisteredBrowserPrograms())
             {
-                // The usual install folder first: App Paths names only the stable channel (chrome.exe of Beta and Canary
-                // would resolve to Chrome's).
-                var path = FindInFolders(exe, folders);
-                if (path == null && (name is "Google Chrome" or "Microsoft Edge" or "Brave" or "Vivaldi" or "Opera" or "Yandex Browser"
-                                     || (name == "Chromium" && Directory.Exists(data))))
-                    path = FindExe(exe);
-                if (name == "Google Chrome" && path != null && !Directory.Exists(Path.Combine(Local, @"Google\Chrome")) && path.Contains("Chromium")) path = null;
-                if (path != null && !browsers.Any(b => string.Equals(b.Exe, path, StringComparison.OrdinalIgnoreCase)))
-                    browsers.Add(new Browser(name, path, Path.GetFileNameWithoutExtension(exe), page, data, signal));
+                if (Classify(exe) is not { } browser || browsers.Any(b => b.Name == browser.Name)) continue;
+                browsers.Add(browser);
             }
+            browsers = browsers.OrderBy(b => Array.IndexOf(Order, b.Name)).ToList();
             cache = (DateTimeOffset.Now, browsers);
             return browsers;
         }
     }
 
-    static string? FindInFolders(string exe, string[] folders)
+    static IEnumerable<string> RegisteredBrowserPrograms()
     {
-        foreach (var root in new[] { ProgramFiles, ProgramFilesX86, Local })
-            foreach (var folder in folders)
-            {
-                if (string.IsNullOrEmpty(root)) continue;
-                var path = Path.Combine(root, folder, exe);
-                if (File.Exists(path)) return path;
-            }
-        return null;
-    }
-
-    static string? FindExe(string exe)
-    {
+        var found = new List<string>();
+        if (!OperatingSystem.IsWindows()) return found;
         foreach (var hive in new[] { Registry.CurrentUser, Registry.LocalMachine })
-        {
-            using var key = hive.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\App Paths\" + exe);
-            if (key?.GetValue(null) is string path && File.Exists(path.Trim('"'))) return path.Trim('"');
-        }
-        return null;
-    }
-
-    public enum InstallState { Installed, Disabled, NotInstalled, Unknown }
-
-    /// <summary>Install state; when the browser last wrote it; whether the store copy and the unpacked copy are enabled.</summary>
-    public readonly record struct Install(InstallState State, DateTimeOffset? Written, bool FromStore = false, bool Unpacked = false);
-
-    /// <summary>
-    /// Whether the browser profile's (Secure) Preferences list the extension. These are settings files, not the
-    /// cookie store; only the extension's own entry is looked at.
-    /// </summary>
-    public static Install InstallInfo(Browser browser)
-    {
-        if (!Directory.Exists(browser.DataFolder)) return new(InstallState.Unknown, null);
-        var profiles = new List<string> { browser.DataFolder };
-        try
-        {
-            profiles.AddRange(Directory.GetDirectories(browser.DataFolder)
-                .Where(d => Path.GetFileName(d) == "Default" || Path.GetFileName(d).StartsWith("Profile ")));
-        }
-        catch { }
-        bool readAny = false, disabled = false, fromStore = false, unpacked = false;
-        DateTimeOffset? written = null;
-        foreach (var profile in profiles)
-        {
-            foreach (var file in new[] { "Secure Preferences", "Preferences" })
+            foreach (var root in new[] { @"Software\Clients\StartMenuInternet", @"Software\WOW6432Node\Clients\StartMenuInternet" })
             {
-                if (ExtensionSettings(Path.Combine(profile, file)) is not { } entry) continue;
-                readAny = true;
-                written = written is { } w && w > entry.modified ? w : entry.modified;
-                foreach (var id in ExtensionIds)
+                try
                 {
-                    if (entry.settings[id] is not JsonObject ext || (ext["path"] == null && ext["location"] == null)) continue;
-                    if (IsDisabled(ext)) disabled = true;
-                    else if (id == UnpackedExtensionId) unpacked = true;
-                    else fromStore = true;
+                    using var clients = hive.OpenSubKey(root);
+                    if (clients == null) continue;
+                    foreach (var name in clients.GetSubKeyNames())
+                    {
+                        using var command = clients.OpenSubKey(name + @"\shell\open\command");
+                        if (ProgramPath(command?.GetValue(null) as string) is { } exe) found.Add(exe);
+                    }
                 }
+                catch { }
             }
-        }
-        var state = fromStore || unpacked ? InstallState.Installed
-            : disabled ? InstallState.Disabled
-            : readAny ? InstallState.NotInstalled : InstallState.Unknown;
-        return new(state, written, fromStore, unpacked);
+        foreach (var exe in new[] { "chrome.exe", "msedge.exe", "brave.exe", "vivaldi.exe", "opera.exe" })
+            foreach (var hive in new[] { Registry.CurrentUser, Registry.LocalMachine })
+            {
+                try
+                {
+                    using var key = hive.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\App Paths\" + exe);
+                    if (ProgramPath(key?.GetValue(null) as string) is { } path) found.Add(path);
+                }
+                catch { }
+            }
+        return found;
     }
 
-    static bool IsDisabled(JsonObject entry)
+    /// <summary>The program in a registry command line (<c>"C:\…\chrome.exe" --flag</c>), if it exists.</summary>
+    internal static string? ProgramPath(string? command)
     {
-        if (entry["state"] is JsonValue s && s.TryGetValue<int>(out var state) && state == 0) return true;
-        if (entry["disable_reasons"] is JsonValue r && r.TryGetValue<int>(out var reasons)) return reasons != 0;
-        if (entry["disable_reasons"] is JsonArray list) return list.Count > 0;
-        return false;
-    }
-
-    static readonly Dictionary<string, (DateTimeOffset modified, JsonObject settings)> parsed = new();
-
-    static (JsonObject settings, DateTimeOffset modified)? ExtensionSettings(string file)
-    {
-        try
+        if (string.IsNullOrWhiteSpace(command)) return null;
+        command = Environment.ExpandEnvironmentVariables(command.Trim());
+        string path;
+        if (command.StartsWith('"'))
         {
-            if (!File.Exists(file)) return null;
-            DateTimeOffset modified = File.GetLastWriteTimeUtc(file);
-            if (parsed.TryGetValue(file, out var cached) && cached.modified == modified) return (cached.settings, modified);
-            using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            var settings = (JsonNode.Parse(stream)?["extensions"]?["settings"] as JsonObject) ?? new JsonObject();
-            parsed[file] = (modified, settings);
-            return (settings, modified);
+            var end = command.IndexOf('"', 1);
+            path = end > 0 ? command[1..end] : command.Trim('"');
         }
-        catch { return null; }
+        else
+        {
+            var exe = command.IndexOf(".exe", StringComparison.OrdinalIgnoreCase);
+            path = exe > 0 ? command[..(exe + 4)] : command;
+        }
+        return File.Exists(path) ? path : null;
     }
 
     // Developer-mode install (for those who can't use the store)
