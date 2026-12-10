@@ -23,6 +23,21 @@ struct StoreTests {
         #expect(store.tab == .active)
     }
 
+    @Test("Panel kapanınca Ayarlar'dan listeye dönülür ve satır seçimi bırakılır; Link ekle taslağı kalır")
+    func settingsCloseWithPanel() {
+        store.add(links: "https://a.example/1.zip")
+        store.selection = store.items[0].id
+        store.panelVisible = true
+        store.route = .settings
+        store.panelDidClose()
+        #expect(store.route == .list)
+        #expect(!store.panelVisible)
+        #expect(store.selection == nil)
+        store.route = .addLink
+        store.panelDidClose()
+        #expect(store.route == .addLink)
+    }
+
     @Test("Link ekle'deki 'Ad' tek linkte kullanılır ve temizlenir")
     func saveAs() {
         store.add(links: "https://a.example/x", saveAs: "Yeni/Ad.pdf")

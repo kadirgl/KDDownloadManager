@@ -411,3 +411,22 @@ test("sınır aşılınca önce eski tek dosyalar düşer; yakalanan liste parç
   assert.ok(list.some((s) => s.url === "https://c/master.png"), "ana liste kaldı");
   assert.equal(list[0].url, "https://c/frag39.mp4");
 });
+
+test("uzun yoklama kanalları (WebChannel, Socket.IO, SignalR…) liste sayılmaz", () => {
+  const plain = typed("text/plain; charset=utf-8");
+  const xhr = "xmlhttprequest";
+  // Gemini'nin canlı bağlantısı (signaler-pa …/channel): el sıkışma ve bekleyen istek.
+  const gemini = "https://signaler-pa.clients6.google.com/punctual/multi-watch/channel";
+  assert.ok(hls.isLongPoll(`${gemini}?VER=8&gsessionid=g&key=k&RID=54939&CVER=22&zx=a&t=1`));
+  assert.ok(hls.isLongPoll(`${gemini}?VER=8&gsessionid=g&key=k&RID=rpc&SID=s&AID=6&CI=0&TYPE=xmlhttp&zx=b&t=1`));
+  assert.ok(!hls.mightBePlaylist(`${gemini}?VER=8&RID=rpc&SID=s&AID=6&CI=0&TYPE=xmlhttp&zx=b&t=1`, plain, xhr));
+  assert.ok(!hls.mightBePlaylist("https://chat.x/socket.io/?EIO=4&transport=polling&t=P1&sid=abc", plain, xhr));
+  assert.ok(!hls.mightBePlaylist("https://chat.x/hub/poll?transport=longPolling&connectionToken=t", plain, xhr));
+  assert.ok(!hls.mightBePlaylist("https://chat.x/signalr/poll?id=1", plain, xhr));
+  assert.ok(!hls.mightBePlaylist("https://chat.x/sockjs/123/abc/xhr_streaming", plain, xhr));
+  assert.ok(!hls.mightBePlaylist("https://chat.x/cometd/connect", plain, xhr));
+  // Sıradan liste adresleri etkilenmez (sorgudaki "sid" küçük harfli oturum kimliği WebChannel değil).
+  assert.ok(!hls.isLongPoll("https://cdn.x/hls/playlist?sid=abc&token=1"));
+  assert.ok(hls.mightBePlaylist("https://cdn.x/hls/playlist?sid=abc&token=1", plain, xhr));
+  assert.ok(hls.mightBePlaylist("https://cdn.x/v/master.txt?rid=5", plain, xhr));
+});

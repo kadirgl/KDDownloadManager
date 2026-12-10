@@ -39,7 +39,8 @@ Tests/
 │   │   │                         yt-dlp biçim seçimi, video kaliteleri
 │   │   ├── FileTests             dosya imzası, çerez dosyası (0600), listenin diske kaydı/bozuk kayıt
 │   │   ├── HLSTests              HLS: seçilen yükseklik ve ses parçası → yt-dlp, eklentinin verdiği ad, adsız liste adresi
-│   │   └── StoreTests            liste: ekleme, "(1)" adları, tekrarlar, duraklat/devam, sil/geri al, filtre/sıralama
+│   │   └── StoreTests            liste: ekleme, "(1)" adları, tekrarlar, duraklat/devam, sil/geri al, filtre/sıralama,
+│   │                             panel kapanınca Ayarlar'dan listeye dönüş, seçimin bırakılması
 │   └── Integration/              yerel sunucu ve gerçek araçlarla
 │       ├── LinkProbeTests        Link ekle denetimi, Chrome indirmesini devralma kararı
 │       ├── Aria2DownloadTests    gerçek aria2c ile uçtan uca indirme (aria2c yoksa atlanır)
@@ -62,12 +63,15 @@ Tests/
     ├── extension.test.mjs        manifest, paket dosyaları, dil dosyaları, video siteleri, akış yakalama
     ├── hls.test.mjs              HLS listesini içerikten tanıma (".txt"), ana liste + alt listeleri tek video yapma,
     │                             kaliteler, ses parçaları, sayfa başlığından video adı, DRM'li anahtarlar, kılıklı
-    │                             liste adları ("master.png"), yalnızca altyazı parçalı listeler (yerel sunucuyla)
+    │                             liste adları ("master.png"), yalnızca altyazı parçalı listeler (yerel sunucuyla),
+    │                             uzun yoklama kanalları (WebChannel, Socket.IO) liste sayılmaz
     ├── feeds.test.mjs            başsız Chrome: X/Reddit/Instagram düzenlerinde buton üzerine gelinen videoyu sunar
     ├── frames.test.mjs           başsız Chrome: başka siteden gömülen oynatıcının (iframe) butonu ve menüsü üst sayfada
     └── real-extension.test.mjs   gerçek eklenti başsız Chrome'da (sahte uygulamayla): akış tarayıcının Referer/Origin'iyle
                                   yakalanır, menüden seçilen kalite uygulamaya gider, DRM'li listede "DRM" der; resim
-                                  kılığındaki liste ve parçalar, yalnızca altyazı bulunan sayfa, service worker'lı sayfa
+                                  kılığındaki liste ve parçalar, yalnızca altyazı bulunan sayfa, service worker'lı sayfa;
+                                  sitenin kendi istekleri (videosuz sayfa, POST, WebChannel/Socket.IO) yeniden istenmez,
+                                  <video>'dan hemen önce istenen liste yine bulunur
 ```
 
 ## Güvenlik

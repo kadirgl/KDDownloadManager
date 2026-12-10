@@ -15,7 +15,8 @@ import QuickLookUI
 /// KD_DEMO_LINK: Link ekle alanına yazılacak metin (panoya dokunmadan); KD_DEMO_SEARCH: Tamamlanan'da arama.
 /// KD_DEMO=deleted: ilk indirmeyi silip "Geri al" bildirimini gösterir.
 /// KD_DEMO_KEYS: panel açılınca sırayla basılacak tuşlar, örn. "down,down,space" ya da "down,cmd-delete,cmd-z";
-/// "click:x:y" öndeki pencerede (panel ya da açık menü) o noktaya tıklar (eksi değerler sağdan/alttan).
+/// "click:x:y" öndeki pencerede (panel ya da açık menü) o noktaya tıklar (eksi değerler sağdan/alttan); "open" kapanan
+/// paneli yeniden açar.
 /// Gerçek listeye, ayarlara ve eklenti portuna dokunmaz (DebugHarness.isActive).
 @MainActor
 enum DebugPanel {
@@ -122,6 +123,13 @@ enum DebugPanel {
                                 + "toplam=\(item.totalBytes) inen=\(item.downloadedBytes) | disk=\(size.map(String.init) ?? "yok")\n"
                             FileHandle.standardError.write(Data(line.utf8))
                         }
+                        continue
+                    }
+                    if key == "open" {
+                        // Kapanan paneli menü çubuğu ikonuna tıklanmış gibi yeniden açar.
+                        open()
+                        try? await Task.sleep(for: .seconds(0.6))
+                        report(after: "open", panel: panel)
                         continue
                     }
                     if key.hasPrefix("scroll") {

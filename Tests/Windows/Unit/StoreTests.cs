@@ -22,6 +22,23 @@ public class StoreTests
     }
 
     [Fact]
+    public void SettingsCloseWithPanel()
+    {
+        store.AddLinks("https://a.example/1.zip");
+        store.Selection = store.Items[0].Id;
+        store.PanelVisible = true;
+        store.Route = Route.Settings;
+        store.PanelDidClose();
+        Assert.Equal(Route.List, store.Route);
+        Assert.False(store.PanelVisible);
+        Assert.Null(store.Selection);
+        // Add Link keeps its draft.
+        store.Route = Route.AddLink;
+        store.PanelDidClose();
+        Assert.Equal(Route.AddLink, store.Route);
+    }
+
+    [Fact]
     public void SaveAsIsSanitized()
     {
         store.AddLinks("https://a.example/x", saveAs: "Yeni/Ad.pdf");

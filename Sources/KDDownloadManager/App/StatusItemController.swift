@@ -126,7 +126,7 @@ final class StatusItemController: NSObject, NSWindowDelegate {
         QuickLook.shared.close()
         AccentColorPanel.shared.close()
         panel.orderOut(nil)
-        store.panelVisible = false
+        store.panelDidClose()
         statusItem.button?.highlight(false)
         if let outsideClickMonitor {
             NSEvent.removeMonitor(outsideClickMonitor)

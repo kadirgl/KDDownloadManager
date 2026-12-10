@@ -27,8 +27,29 @@ const DISGUISE_TYPES = /^(?:image\/[\w.+-]+|text\/(?:html|css|javascript|xml)|ap
 
 const header = (headers, name) => headers.find((h) => h.name.toLowerCase() === name)?.value ?? "";
 
+// Uzun yoklama (long polling) kanalları: sunucu yanıtı açık tutup olay geldikçe yazıyor ve oturumda tek bir bekleyen
+// istek kabul ediyor. Aynı adresi ikinci kez istemek sayfanın kendi bağlantısını koparıyordu (Google'ın WebChannel'ı:
+// Gemini "Bir hata oluştu", Gmail, Docs; Socket.IO, SignalR, SockJS, CometD). Bunlar hiçbir zaman video listesi değil.
+export function isLongPoll(url) {
+  let parsed;
+  try {
+    parsed = typeof url === "string" ? new URL(url) : url;
+  } catch {
+    return false;
+  }
+  const query = parsed.searchParams;
+  // WebChannel / BrowserChannel: ?VER=8&RID=…&SID=…&TYPE=xmlhttp
+  if (query.has("RID") && (query.has("VER") || query.has("SID"))) return true;
+  if (/^(?:xmlhttp|longpoll)$/i.test(query.get("TYPE") ?? "")) return true;
+  // Socket.IO / Engine.IO (?transport=polling), SignalR (?transport=longPolling)
+  if (/^(?:polling|longpolling)$/i.test(query.get("transport") ?? "")) return true;
+  return /\/(?:socket\.io|engine\.io|signalr|sockjs|cometd|bayeux)(?:\/|$)|\/(?:xhr_streaming|xhr_send|longpoll)$/i
+    .test(parsed.pathname);
+}
+
 // Bir ağ yanıtı içeriğine bakılması gereken bir HLS listesi olabilir mi (uzantısı ya da türü belli olmayanlar).
 // `requestType`: webRequest'in istek türü; "xmlhttprequest" ise (oynatıcının XHR/fetch'i) kılıklı adlar da sayılır.
+// Arka plan bunu yalnızca GET isteklerinde ve videosu ya da sesi olan çerçevelerde sorar (background.js).
 export function mightBePlaylist(url, headers = [], requestType = "") {
   let parsed;
   try {
@@ -37,6 +58,7 @@ export function mightBePlaylist(url, headers = [], requestType = "") {
     return false;
   }
   if (!/^https?:$/.test(parsed.protocol)) return false;
+  if (isLongPoll(parsed)) return false;
   const length = Number(header(headers, "content-length"));
   if (length > MAX_PLAYLIST_BYTES) return false;
   const file = parsed.pathname.split("/").pop() ?? "";

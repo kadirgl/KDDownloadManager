@@ -401,6 +401,19 @@ async function saveStream(tabId, stream) {
 // istiyor; her seferinde yeniden okunmasın.
 const inspected = new Set();
 
+// Türü belirsiz bir yanıt (uzantısız, text/plain, resim kılığında…) ancak isteği yapan çerçevede bir video ya da
+// ses öğesi varsa liste olabilir. Yoksa yeniden istenmez: sitelerin kendi API isteklerini ikinci kez istemek
+// sayfaları bozuyordu (Gemini'de "Bir hata oluştu"). Çerçevede betiğimiz yoksa (eklenti güncellendi, sayfa
+// yenilenmedi) de istenmez.
+async function frameHasMedia(details) {
+  try {
+    const answer = await chrome.tabs.sendMessage(details.tabId, { type: "kd-has-media" }, { frameId: details.frameId ?? 0 });
+    return answer === true;
+  } catch {
+    return false;
+  }
+}
+
 // Liste olabilecek bir yanıtın içeriği okunur. Önce eklentinin kendisi ister; sunucu reddederse (referrer ya
 // da çerez bekleyen sunucular) videonun oynadığı çerçeve, oynatıcının yaptığı gibi ister.
 async function inspectStream(details, stream, request) {
@@ -408,6 +421,10 @@ async function inspectStream(details, stream, request) {
   if (inspected.has(key)) return;
   if (inspected.size > 2000) inspected.clear();
   inspected.add(key);
+  if (!stream && !(await frameHasMedia(details))) {
+    inspected.delete(key); // Video sonradan gelirse aynı adres yeniden denenebilsin.
+    return;
+  }
   const text = await playlistText(details.url) ?? await framePlaylistText(details);
   const playlist = text ? parsePlaylist(text, details.url) : null;
   if (!playlist) {
@@ -537,7 +554,9 @@ chrome.webRequest.onSendHeaders.addListener(
 
 chrome.webRequest.onHeadersReceived.addListener(
   (details) => {
-    if ((details.tabId < 0 && !fromWorker(details)) || details.statusCode >= 400) {
+    // Oynatıcılar listeyi ve videoyu GET ile ister. POST'un (Gemini'nin cevap akışı, kayıt istekleri) yanıtı GET'le
+    // yeniden istenemez; istenirse de sitenin API'sine boş yere ikinci bir istek gider.
+    if ((details.tabId < 0 && !fromWorker(details)) || details.statusCode >= 400 || details.method !== "GET") {
       sentHeaders.delete(details.requestId);
       return;
     }

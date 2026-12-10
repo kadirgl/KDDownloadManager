@@ -214,6 +214,16 @@ final class DownloadStore {
         return nil
     }
 
+    /// Panel kapanınca Ayarlar'da kalınmaz: bir sonraki açılış listeyle başlar. (Ayarları kapatıp uygulamayı yeniden
+    /// açan kullanıcı karşısında yine ayarları bulunca şaşırıyordu.) Satır seçimi de bırakılır: tıklanan satırın
+    /// çerçevesi panel her açıldığında yeniden görünüyordu. Link ekle taslağı korunuyor: link kopyalamak için
+    /// panelden çıkılıp geri gelinebiliyor.
+    func panelDidClose() {
+        panelVisible = false
+        if route == .settings { route = .list }
+        selection = nil
+    }
+
     /// Panel açılırken: gerekiyorsa eklenti kurulumu, değilse boştayken "Tamamlanan".
     func panelWillOpen() {
         if route == .list, needsOnboarding, !Self.isHarness {

@@ -32,6 +32,8 @@ const skip = !CHROME && "Chrome yok (ya da başka makinedeki Chrome)";
 
 const added = [];
 const seen = [];
+// Sitenin kendi isteklerinin kaçar kez geldiği ("GET /api/state" → 1).
+const hits = new Map();
 let app;
 let pages;
 let port;
@@ -127,6 +129,32 @@ before(async () => {
     if (url.pathname === "/sw-cdn/master.png") {
       response.writeHead(200, { "content-type": "image/png" });
       return response.end(DISGUISED_MASTER);
+    }
+    // Sitenin kendi istekleri (yeniden istenmemeli): videosuz sayfada belirsiz türlü GET'ler ve POST; videolu
+    // sayfada uzun yoklama kanalları (WebChannel: Gemini, Gmail; Socket.IO).
+    if (url.pathname === "/quiet") {
+      return html(`<!doctype html><title>Sohbet</title><body>
+        <script>fetch("/api/state").then((r) => r.text());
+          fetch("/api/pixel.png").then((r) => r.text());
+          fetch("/api/send", { method: "POST", body: "merhaba" }).then((r) => r.text());</script>`);
+    }
+    if (url.pathname === "/live") {
+      return html(`<!doctype html><title>Canlı</title><body>
+        <video style="display:block;width:480px;height:270px;background:#222"></video>
+        <script>fetch("/channel?VER=8&RID=rpc&SID=s1&AID=3&TYPE=xmlhttp&zx=a1").then((r) => r.text());
+          fetch("/socket.io/?EIO=4&transport=polling&sid=s2").then((r) => r.text());</script>`);
+    }
+    // Oynatıcı listeyi <video> öğesini koymadan hemen önce istiyor.
+    if (url.pathname === "/late-video") {
+      return html(`<!doctype html><title>Geç Gelen Video</title><body>
+        <script>fetch("/late/master.txt").then((r) => r.text());
+          setTimeout(() => document.body.append(document.createElement("video")), 600);</script>`);
+    }
+    if (/^\/(?:api|channel|socket\.io|late)(?:\/|$)/.test(url.pathname)) {
+      const key = `${request.method} ${request.url}`;
+      hits.set(key, (hits.get(key) ?? 0) + 1);
+      response.writeHead(200, { "content-type": request.url.includes("pixel.png") ? "image/png" : "text/plain" });
+      return response.end(url.pathname === "/late/master.txt" ? MASTER : "ok");
     }
     const player = PLAYERS[url.pathname.slice("/embed-".length)];
     if (player) {
@@ -332,5 +360,38 @@ test("sayfanın service worker'ının aldığı liste (sekmesiz istek) o sayfan�
     streams = await storedStreams();
   }
   assert.deepEqual(streams.map((s) => s.url), [`http://127.0.0.1:${port}/sw-cdn/master.png`]);
+  assert.equal(streams[0].playlist.type, "master");
+});
+
+// Gemini'de "Bir hata oluştu": eklenti sitenin canlı bağlantı isteğini (WebChannel) liste mi diye aynı adresten yeniden
+// istiyor, sunucu iki bekleyen isteği reddedip sayfanın bağlantısını koparıyordu.
+async function settle(path, keys) {
+  await cdp("Page.navigate", { url: `http://127.0.0.1:${port}${path}` }, sessionId);
+  for (let i = 0; i < 20 && !keys.every((key) => hits.has(key)); i++) await sleep(250);
+  // Eklenti yeniden isteseydi: çerçeveye soru (en çok 2 sn bekler) + kendi isteği + çerçevenin isteği.
+  await sleep(3500);
+  return Object.fromEntries(keys.map((key) => [key, hits.get(key) ?? 0]));
+}
+
+test("videosuz sayfanın kendi istekleri (belirsiz türlü GET'ler, POST) yeniden istenmez", { skip }, async () => {
+  const keys = ["GET /api/state", "GET /api/pixel.png", "POST /api/send"];
+  assert.deepEqual(await settle("/quiet", keys), Object.fromEntries(keys.map((key) => [key, 1])));
+  assert.deepEqual(await storedStreams(), []);
+});
+
+test("videolu sayfada da uzun yoklama kanalları (WebChannel, Socket.IO) yeniden istenmez", { skip }, async () => {
+  const keys = ["GET /channel?VER=8&RID=rpc&SID=s1&AID=3&TYPE=xmlhttp&zx=a1", "GET /socket.io/?EIO=4&transport=polling&sid=s2"];
+  assert.deepEqual(await settle("/live", keys), Object.fromEntries(keys.map((key) => [key, 1])));
+  assert.deepEqual(await storedStreams(), []);
+});
+
+test("oynatıcı listeyi <video> öğesinden hemen önce isterse liste yine bulunur", { skip }, async () => {
+  await cdp("Page.navigate", { url: `http://127.0.0.1:${port}/late-video` }, sessionId);
+  let streams = [];
+  for (let i = 0; i < 24 && !streams.length; i++) {
+    await sleep(250);
+    streams = await storedStreams();
+  }
+  assert.deepEqual(streams.map((s) => s.url), [`http://127.0.0.1:${port}/late/master.txt`]);
   assert.equal(streams[0].playlist.type, "master");
 });

@@ -129,6 +129,19 @@ public sealed class DownloadStore : INotifyPropertyChanged
     public bool ExtensionEverConnected => Settings.Get(Settings.ExtensionEverConnected, false) || ExtensionSeen.Count > 0;
     public bool NeedsOnboarding => !ExtensionEverConnected && !Settings.Get(Settings.OnboardingSkipped, false);
 
+    /// <summary>
+    /// The panel closed: it does not stay on Settings, the next open starts with the list. (Users who closed the
+    /// app on Settings and opened it again were confused to find Settings again.) The row selection is dropped too:
+    /// a clicked row kept its outline every time the panel opened. Add Link keeps its draft: people leave the panel
+    /// to copy a link and come back.
+    /// </summary>
+    public void PanelDidClose()
+    {
+        PanelVisible = false;
+        if (Route == Route.Settings) Route = Route.List;
+        Selection = null;
+    }
+
     public void PanelWillOpen()
     {
         if (Route == Route.List && NeedsOnboarding) Route = Route.Onboarding;

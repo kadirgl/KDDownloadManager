@@ -115,7 +115,7 @@ public sealed class PanelWindow : Window
     {
         if (!IsOpen) return;
         IsOpen = false;
-        store.PanelVisible = false;
+        store.PanelDidClose();
         AppWindow.Hide();
         // Do not keep the screens (and their timers) alive while hidden.
         host.Child = null;
