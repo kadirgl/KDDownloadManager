@@ -265,10 +265,16 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     // Sayfadaki buton oynatılan videonun doğrudan adresini (`direct`) ve kimliğini (`video`: kapak resmi ve
     // adresleri, süresi) gönderir; sekmede biriken akışlardan yalnızca o videonunkiler döner.
     "streams": async () => {
+      await readCandidates(message.tabId ?? sender.tab?.id);
       const streams = await tabStreams(message.tabId ?? sender.tab?.id);
       const direct = directInfo(message.direct, frame().url);
       if (direct && !streams.some((s) => s.url === direct.url)) streams.push(direct);
       return choicesForVideo(streamChoices(streams), message.video ?? null);
+    },
+    // Açılır pencere açıldı: sekmenin türü belirsiz yanıtları okunur (sayfadan gelirse yalnızca kendi sekmesi).
+    "read-candidates": async () => {
+      await readCandidates(sender.tab ? sender.tab.id : message.tabId);
+      return true;
     },
     // Videonun adı: oynatıcının çerçevesinin bilgileri (`meta`), üst sayfanınkiler ve sekmenin başlığı.
     "page-title": async () => resolveVideoTitle({
@@ -401,10 +407,8 @@ async function saveStream(tabId, stream) {
 // istiyor; her seferinde yeniden okunmasın.
 const inspected = new Set();
 
-// Türü belirsiz bir yanıt (uzantısız, text/plain, resim kılığında…) ancak isteği yapan çerçevede bir video ya da
-// ses öğesi varsa liste olabilir. Yoksa yeniden istenmez: sitelerin kendi API isteklerini ikinci kez istemek
-// sayfaları bozuyordu (Gemini'de "Bir hata oluştu"). Çerçevede betiğimiz yoksa (eklenti güncellendi, sayfa
-// yenilenmedi) de istenmez.
+// İsteği yapan çerçevede video ya da ses öğesi var mı. Çerçevede betiğimiz yoksa (eklenti güncellendi, sayfa
+// yenilenmedi) yok sayılır.
 async function frameHasMedia(details) {
   try {
     const answer = await chrome.tabs.sendMessage(details.tabId, { type: "kd-has-media" }, { frameId: details.frameId ?? 0 });
@@ -414,18 +418,63 @@ async function frameHasMedia(details) {
   }
 }
 
+// --- Türü belirsiz yanıtlar: yalnızca kullanıcı isteyince okunur -----------------------------------
+// Uzantısız, text/plain ya da resim/betik kılığındaki küçük bir yanıt bir HLS listesi olabilir, ama çoğu zaman sitenin
+// kendi API isteğidir. Eklenti bunları sayfa açıkken kendiliğinden yeniden istediğinde siteler bozuluyordu: Gemini'nin
+// canlı bağlantısı kopuyor ("Bir hata oluştu"), WhatsApp'ın ve Facebook'un oturum sayaçlı istekleri tekrarlanıyordu.
+// Artık yalnızca "aday" olarak not edilir (adres ve tarayıcının gönderdiği başlıklar; ağa istek yok). Kullanıcı bir
+// videonun İndir menüsünü ya da eklenti penceresini açınca, videosu olan çerçevelerin adayları okunur.
+const MAX_CANDIDATES = 40;
+const READ_CANDIDATES = 12;
+const candidateKey = (tabId) => `candidates:${tabId}`;
+
+async function tabCandidates(tabId) {
+  if (tabId === undefined || tabId < 0) return [];
+  const stored = await chrome.storage.session.get(candidateKey(tabId));
+  return stored[candidateKey(tabId)] ?? [];
+}
+
+function rememberCandidate(details, request) {
+  const candidate = { url: details.url, frameId: details.frameId ?? 0, request, time: Date.now() };
+  streamQueue = streamQueue.then(async () => {
+    const list = (await tabCandidates(details.tabId)).filter((c) => c.url !== candidate.url);
+    list.push(candidate);
+    await chrome.storage.session.set({ [candidateKey(details.tabId)]: list.slice(-MAX_CANDIDATES) });
+  }).catch(() => {});
+}
+
+// Menü ya da açılır pencere açıldı: bu sekmenin adayları (en yenileri) okunur, liste olanlar akışlara katılır.
+async function readCandidates(tabId) {
+  if (tabId === undefined || tabId < 0) return;
+  const candidates = await tabCandidates(tabId);
+  if (!candidates.length) return;
+  await chrome.storage.session.remove(candidateKey(tabId));
+  const recent = candidates.slice(-READ_CANDIDATES);
+  const media = new Map();
+  for (const frameId of new Set(recent.map((c) => c.frameId))) {
+    media.set(frameId, await frameHasMedia({ tabId, frameId }));
+  }
+  await Promise.all(recent.filter((c) => media.get(c.frameId))
+    .map((c) => inspectStream({ tabId, frameId: c.frameId, url: c.url }, null, c.request, { cookieless: true })));
+  await streamQueue;
+}
+
+// Testler için (gerçek eklentiyle uçtan uca): bir sekmenin adaylarını okutup akışlarını verir.
+globalThis.kdReadCandidates = async (tabId) => {
+  await readCandidates(tabId);
+  return tabStreams(tabId);
+};
+
 // Liste olabilecek bir yanıtın içeriği okunur. Önce eklentinin kendisi ister; sunucu reddederse (referrer ya
 // da çerez bekleyen sunucular) videonun oynadığı çerçeve, oynatıcının yaptığı gibi ister.
-async function inspectStream(details, stream, request) {
+// `cookieless`: türü belirsiz aday (kullanıcı menüyü açınca okunuyor). Çerezsiz istenir; sitenin kendi API isteğiyse
+// bile oturumuna dokunmaz (oynatıcılar listeyi zaten çoğunlukla çerezsiz alıyor).
+async function inspectStream(details, stream, request, { cookieless = false } = {}) {
   const key = `${details.tabId} ${details.url}`;
   if (inspected.has(key)) return;
   if (inspected.size > 2000) inspected.clear();
   inspected.add(key);
-  if (!stream && !(await frameHasMedia(details))) {
-    inspected.delete(key); // Video sonradan gelirse aynı adres yeniden denenebilsin.
-    return;
-  }
-  const text = await playlistText(details.url) ?? await framePlaylistText(details);
+  const text = await playlistText(details.url, cookieless) ?? await framePlaylistText(details, cookieless);
   const playlist = text ? parsePlaylist(text, details.url) : null;
   if (!playlist) {
     // Okunamayan .m3u8 yine de listelenir (eskisi gibi); türü belli olmayan yanıt ise video değildi.
@@ -477,17 +526,17 @@ function requestInfo(details) {
   return info;
 }
 
-async function playlistText(url) {
+async function playlistText(url, cookieless = false) {
   try {
-    return await readPlaylist(url);
+    return await readPlaylist(url, cookieless ? { init: { credentials: "omit" } } : {});
   } catch {
     return null;
   }
 }
 
-async function framePlaylistText(details) {
+async function framePlaylistText(details, cookieless = false) {
   try {
-    const text = await chrome.tabs.sendMessage(details.tabId, { type: "kd-playlist", url: details.url },
+    const text = await chrome.tabs.sendMessage(details.tabId, { type: "kd-playlist", url: details.url, cookieless },
       { frameId: details.frameId ?? 0 });
     return typeof text === "string" ? text : null;
   } catch {
@@ -505,15 +554,16 @@ async function showStreamCount(tabId, count) {
 
 async function forgetStreams(tabId) {
   for (const key of inspected) if (key.startsWith(`${tabId} `)) inspected.delete(key);
-  await chrome.storage.session.remove(streamKey(tabId));
+  await chrome.storage.session.remove([streamKey(tabId), candidateKey(tabId)]);
   chrome.action.setBadgeText({ tabId, text: "" }).catch(() => {});
 }
 
 // Önceden yüklenen sayfa açılınca Chrome onu yeni kimlikli bir sekmeyle değiştirir; o sırada yakalanan
 // akışlar yeni sekmeye taşınır.
 async function moveStreams(addedTabId, removedTabId) {
-  const streams = await tabStreams(removedTabId);
-  await chrome.storage.session.remove(streamKey(removedTabId));
+  const [streams, candidates] = [await tabStreams(removedTabId), await tabCandidates(removedTabId)];
+  await chrome.storage.session.remove([streamKey(removedTabId), candidateKey(removedTabId)]);
+  if (candidates.length) await chrome.storage.session.set({ [candidateKey(addedTabId)]: candidates });
   if (!streams.length) return;
   await chrome.storage.session.set({ [streamKey(addedTabId)]: streams });
   await showStreamCount(addedTabId, streams.length);
@@ -569,8 +619,10 @@ chrome.webRequest.onHeadersReceived.addListener(
       return;
     }
     const handle = (found) => {
-      if (stream?.kind === "hls" || maybe) {
+      if (stream?.kind === "hls") {
         inspectStream(found, stream, request);
+      } else if (maybe) {
+        rememberCandidate(found, request);
       } else if (stream?.kind === "dash") {
         inspectManifest(found, stream, request);
       } else if (stream) {

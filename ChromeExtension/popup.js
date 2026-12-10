@@ -186,6 +186,8 @@ async function showAnyPage(tab, formatsRequest) {
 // Sayfada yakalanan videolar (sayfadaki menüyle aynı düzen): HLS ana listesi tek video, kaliteleri ve
 // birden fazla ses parçası varsa seçimiyle; diğer akışlar türü ve süresiyle.
 async function showStreams(tab) {
+  // Türü belirsiz yanıtlar ancak şimdi (pencere açılınca) okunur (background.js readCandidates).
+  await chrome.runtime.sendMessage({ type: "read-candidates", tabId: tab.id }).catch(() => null);
   const key = `streams:${tab.id}`;
   const found = (await chrome.storage.session.get(key))[key] ?? [];
   // Sonsuz akışlarda (X gibi) geçilip sayfadan silinen videoların akışları gösterilmez.

@@ -34,6 +34,7 @@ const added = [];
 const seen = [];
 // Sitenin kendi isteklerinin kaçar kez geldiği ("GET /api/state" → 1).
 const hits = new Map();
+const cookies = new Map();
 let app;
 let pages;
 let port;
@@ -147,12 +148,13 @@ before(async () => {
     // Oynatıcı listeyi <video> öğesini koymadan hemen önce istiyor.
     if (url.pathname === "/late-video") {
       return html(`<!doctype html><title>Geç Gelen Video</title><body>
-        <script>fetch("/late/master.txt").then((r) => r.text());
+        <script>document.cookie = "session=gizli; path=/"; fetch("/late/master.txt").then((r) => r.text());
           setTimeout(() => document.body.append(document.createElement("video")), 600);</script>`);
     }
     if (/^\/(?:api|channel|socket\.io|late)(?:\/|$)/.test(url.pathname)) {
       const key = `${request.method} ${request.url}`;
       hits.set(key, (hits.get(key) ?? 0) + 1);
+      cookies.set(key, [...(cookies.get(key) ?? []), request.headers.cookie ?? ""]);
       response.writeHead(200, { "content-type": request.url.includes("pixel.png") ? "image/png" : "text/plain" });
       return response.end(url.pathname === "/late/master.txt" ? MASTER : "ok");
     }
@@ -260,6 +262,14 @@ async function storedStreams() {
   return Object.entries(stored).filter(([key]) => key.startsWith("streams:")).flatMap(([, value]) => value);
 }
 
+// Kullanıcı eklenti penceresini ya da bir videonun menüsünü açmış gibi: sekmelerin adayları okunur, akışlar döner.
+async function readStreams() {
+  const { targetInfos } = await cdp("Target.getTargets");
+  const worker = targetInfos.find((t) => t.type === "service_worker" && t.url.includes(extensionId));
+  const { sessionId: session } = await cdp("Target.attachToTarget", { targetId: worker.targetId, flatten: true });
+  return evaluate("chrome.tabs.query({}).then((tabs) => Promise.all(tabs.map((t) => kdReadCandidates(t.id)))).then((l) => l.flat())", session);
+}
+
 // Kapalı gölge DOM'daki menünün metinleri ve öğeleri (DOM.getDocument pierce ile).
 async function menuNodes() {
   const { root: document } = await cdp("DOM.getDocument", { depth: -1, pierce: true }, sessionId);
@@ -357,41 +367,45 @@ test("sayfanın service worker'ının aldığı liste (sekmesiz istek) o sayfan�
   let streams = [];
   for (let i = 0; i < 20 && !streams.length; i++) {
     await sleep(250);
-    streams = await storedStreams();
+    streams = await readStreams();
   }
   assert.deepEqual(streams.map((s) => s.url), [`http://127.0.0.1:${port}/sw-cdn/master.png`]);
   assert.equal(streams[0].playlist.type, "master");
 });
 
-// Gemini'de "Bir hata oluştu": eklenti sitenin canlı bağlantı isteğini (WebChannel) liste mi diye aynı adresten yeniden
-// istiyor, sunucu iki bekleyen isteği reddedip sayfanın bağlantısını koparıyordu.
+// Gemini'de "Bir hata oluştu", WhatsApp'ta Meta AI: eklenti sitenin kendi isteklerini (canlı bağlantı kanalı, oturum
+// sayaçlı API istekleri) liste mi diye aynı adresten yeniden istiyordu. Artık türü belirsiz yanıtlar yalnızca not
+// ediliyor; kullanıcı menüyü ya da eklenti penceresini açınca, yalnızca videosu olan çerçevelerinkiler okunuyor.
 async function settle(path, keys) {
   await cdp("Page.navigate", { url: `http://127.0.0.1:${port}${path}` }, sessionId);
   for (let i = 0; i < 20 && !keys.every((key) => hits.has(key)); i++) await sleep(250);
-  // Eklenti yeniden isteseydi: çerçeveye soru (en çok 2 sn bekler) + kendi isteği + çerçevenin isteği.
-  await sleep(3500);
+  await sleep(2500); // Eklenti kendiliğinden yeniden isteseydi bu arada gelirdi.
   return Object.fromEntries(keys.map((key) => [key, hits.get(key) ?? 0]));
 }
+const once = (keys) => Object.fromEntries(keys.map((key) => [key, 1]));
 
-test("videosuz sayfanın kendi istekleri (belirsiz türlü GET'ler, POST) yeniden istenmez", { skip }, async () => {
+test("videosuz sayfanın kendi istekleri (belirsiz türlü GET'ler, POST) menü açılsa da yeniden istenmez", { skip }, async () => {
   const keys = ["GET /api/state", "GET /api/pixel.png", "POST /api/send"];
-  assert.deepEqual(await settle("/quiet", keys), Object.fromEntries(keys.map((key) => [key, 1])));
-  assert.deepEqual(await storedStreams(), []);
+  assert.deepEqual(await settle("/quiet", keys), once(keys));
+  assert.deepEqual(await readStreams(), []);
+  await sleep(500);
+  assert.deepEqual(Object.fromEntries(keys.map((key) => [key, hits.get(key)])), once(keys), "pencere açılınca da istenmedi");
 });
 
 test("videolu sayfada da uzun yoklama kanalları (WebChannel, Socket.IO) yeniden istenmez", { skip }, async () => {
   const keys = ["GET /channel?VER=8&RID=rpc&SID=s1&AID=3&TYPE=xmlhttp&zx=a1", "GET /socket.io/?EIO=4&transport=polling&sid=s2"];
-  assert.deepEqual(await settle("/live", keys), Object.fromEntries(keys.map((key) => [key, 1])));
-  assert.deepEqual(await storedStreams(), []);
+  assert.deepEqual(await settle("/live", keys), once(keys));
+  assert.deepEqual(await readStreams(), []);
+  await sleep(500);
+  assert.deepEqual(Object.fromEntries(keys.map((key) => [key, hits.get(key)])), once(keys), "pencere açılınca da istenmedi");
 });
 
-test("oynatıcı listeyi <video> öğesinden hemen önce isterse liste yine bulunur", { skip }, async () => {
-  await cdp("Page.navigate", { url: `http://127.0.0.1:${port}/late-video` }, sessionId);
-  let streams = [];
-  for (let i = 0; i < 24 && !streams.length; i++) {
-    await sleep(250);
-    streams = await storedStreams();
-  }
+test("türü belirsiz liste kendiliğinden yeniden istenmez; menü açılınca okunur ve video bulunur", { skip }, async () => {
+  const key = "GET /late/master.txt";
+  assert.deepEqual(await settle("/late-video", [key]), { [key]: 1 }, "sayfa açıkken yalnızca oynatıcının isteği");
+  const streams = await readStreams();
   assert.deepEqual(streams.map((s) => s.url), [`http://127.0.0.1:${port}/late/master.txt`]);
   assert.equal(streams[0].playlist.type, "master");
+  assert.equal(hits.get(key), 2, "menü açılınca bir kez okundu");
+  assert.deepEqual(cookies.get(key), ["session=gizli", ""], "sayfanın isteği çerezli, eklentininki çerezsiz");
 });

@@ -228,40 +228,25 @@ globalThis.KDPageMeta = () => {
   };
 })();
 
-// Bu çerçevede video ya da ses öğesi var mı (gölge DOM'dakiler de). Arka plan türü belirsiz bir yanıtı ancak öyle bir
-// çerçevede liste diye yeniden ister (background.js frameHasMedia). Oynatıcı listeyi öğeyi koymadan hemen önce
-// isteyebildiği için yoksa kısa bir süre beklenir.
-(() => {
+// Bu çerçevede video ya da ses öğesi var mı (gölge DOM'dakiler de). Arka plan, türü belirsiz yanıtları yalnızca
+// kullanıcı İndir menüsünü ya da eklenti penceresini açınca ve yalnızca öyle bir çerçevede okur (background.js
+// readCandidates).
+globalThis.KDHasMedia = () => {
   const MEDIA = "video, audio";
-  const WAIT = 2000;
-  const STEP = 250;
-
-  function inShadow() {
-    const walker = document.createTreeWalker(document.documentElement ?? document, NodeFilter.SHOW_ELEMENT);
-    for (let node = walker.currentNode, count = 0; node && count < 20000; node = walker.nextNode(), count++) {
-      const root = chrome.dom?.openOrClosedShadowRoot?.(node) ?? node.shadowRoot;
-      if (root?.querySelector(MEDIA)) return true;
-    }
-    return false;
+  if (document.querySelector(MEDIA)) return true;
+  const walker = document.createTreeWalker(document.documentElement ?? document, NodeFilter.SHOW_ELEMENT);
+  for (let node = walker.currentNode, count = 0; node && count < 20000; node = walker.nextNode(), count++) {
+    const root = chrome.dom?.openOrClosedShadowRoot?.(node) ?? node.shadowRoot;
+    if (root?.querySelector(MEDIA)) return true;
   }
-
-  const hasMedia = () => Boolean(document.querySelector(MEDIA)) || inShadow();
-
-  globalThis.KDHasMedia = async () => {
-    if (hasMedia()) return true;
-    for (let waited = 0; waited < WAIT; waited += STEP) {
-      await new Promise((resolve) => setTimeout(resolve, STEP));
-      if (document.querySelector(MEDIA)) return true;
-    }
-    return inShadow();
-  };
-})();
+  return false;
+};
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (sender.id !== chrome.runtime.id) return false;
   if (message?.type === "kd-has-media") {
-    globalThis.KDHasMedia().then(sendResponse, () => sendResponse(false));
-    return true;
+    sendResponse(globalThis.KDHasMedia());
+    return false;
   }
   if (message?.type === "kd-page-meta") {
     sendResponse(globalThis.KDPageMeta());
@@ -301,10 +286,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       text += decoder.decode();
       return isList(text) ? text : null;
     };
-    read("same-origin")
-      .catch(() => null)
-      .then((text) => text ?? read("include"))
-      .then(sendResponse, () => sendResponse(null));
+    // Türü belirsiz aday (kullanıcı menüyü açınca) yalnızca çerezsiz: sitenin kendi API isteği olabilir.
+    const reading = message.cookieless
+      ? read("omit")
+      : read("same-origin").catch(() => null).then((text) => text ?? read("include"));
+    reading.then(sendResponse, () => sendResponse(null));
     return true;
   }
   return false;

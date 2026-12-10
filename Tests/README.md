@@ -70,8 +70,9 @@ Tests/
     └── real-extension.test.mjs   gerçek eklenti başsız Chrome'da (sahte uygulamayla): akış tarayıcının Referer/Origin'iyle
                                   yakalanır, menüden seçilen kalite uygulamaya gider, DRM'li listede "DRM" der; resim
                                   kılığındaki liste ve parçalar, yalnızca altyazı bulunan sayfa, service worker'lı sayfa;
-                                  sitenin kendi istekleri (videosuz sayfa, POST, WebChannel/Socket.IO) yeniden istenmez,
-                                  <video>'dan hemen önce istenen liste yine bulunur
+                                  sitenin kendi istekleri (belirsiz türlü GET'ler, POST, WebChannel/Socket.IO) hiçbir
+                                  zaman kendiliğinden yeniden istenmez; türü belirsiz liste yalnızca menü/pencere açılınca
+                                  ve çerezsiz okunur
 ```
 
 ## Güvenlik
