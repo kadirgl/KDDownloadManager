@@ -14,6 +14,9 @@ const manifest = JSON.parse(readFileSync(join(root, "manifest.json"), "utf8"));
 
 // --- Sahte Chrome -----------------------------------------------------------------------------------------------
 let local; // chrome.storage.local
+let session = {}; // chrome.storage.session
+const alarms = {}; // chrome.alarms
+let hellos = 0; // uygulamaya giden "buradayım" sinyalleri
 let opened; // chrome.tabs.create ile açılan adresler
 let appRunning;
 let platform;
@@ -50,18 +53,29 @@ globalThis.chrome = {
       get: async (keys) => pick(local, keys),
       set: async (values) => { Object.assign(local, values); },
     },
-    session: { get: async () => ({}), set: async () => {}, remove: async () => {} },
+    session: {
+      get: async (keys) => pick(session, keys),
+      set: async (values) => { Object.assign(session, values); },
+      remove: async (keys) => { for (const key of [keys].flat()) delete session[key]; },
+    },
     onChanged: event("storage.onChanged"),
   },
   tabs: {
     create: async ({ url }) => { opened.push(url); return { id: opened.length }; },
     sendMessage: async () => null,
     onUpdated: event("tabs.onUpdated"),
+    onActivated: event("tabs.onActivated"),
     onRemoved: event("tabs.onRemoved"),
     onReplaced: event("tabs.onReplaced"),
   },
   contextMenus: { removeAll: async () => {}, create: (props, callback) => callback?.(), update() {}, onClicked: event("contextMenus.onClicked") },
-  alarms: { create() {}, onAlarm: event("alarms.onAlarm") },
+  alarms: {
+    create(name, info) { alarms[name] = { name, scheduledTime: Date.now() + info.periodInMinutes * 60000, ...info }; },
+    get: async (name) => alarms[name],
+    clear: async (name) => delete alarms[name],
+    onAlarm: event("alarms.onAlarm"),
+  },
+  windows: { WINDOW_ID_NONE: -1, onFocusChanged: event("windows.onFocusChanged") },
   action: { setBadgeBackgroundColor: async () => {}, setBadgeText: async () => {} },
   cookies: { getAll: async () => [] },
   downloads: { onCreated: event("downloads.onCreated"), onChanged: event("downloads.onChanged") },
@@ -86,6 +100,7 @@ const RELEASES = [
 globalThis.fetch = async (url) => {
   const address = String(url);
   if (address.startsWith("http://127.0.0.1:47615/")) {
+    if (address.endsWith("/hello")) hellos++;
     if (!appRunning) throw new TypeError("Failed to fetch");
     return { ok: true, json: async () => ({ accent: "#F08A2E" }) };
   }
@@ -98,11 +113,13 @@ globalThis.fetch = async (url) => {
   throw new Error(`beklenmeyen istek: ${address}`);
 };
 
-await import(pathToFileURL(join(root, "background.js")).href);
+const background = await import(pathToFileURL(join(root, "background.js")).href);
 const install = await import(pathToFileURL(join(root, "install.js")).href);
 
 beforeEach(() => {
   local = {};
+  session = {};
+  hellos = 0;
   opened = [];
   appRunning = false;
   platform = { os: "mac", arch: "arm" };
@@ -243,4 +260,39 @@ test("paketler yalnızca GitHub'dan; taslak ve ön sürümler atlanır", () => {
   assert.equal(found["win-x64"].name, "KDDownloadManager-Windows-x64-1.9.3.zip");
   assert.equal(found["win-arm64"], undefined);
   assert.deepEqual(install.findDownloads(null), {});
+});
+
+// Mac uykudan uyanınca Chrome zamanlayıcıyı bazen bir daha çalıştırmıyor (kaydın zamanı geçmişte kalıyor).
+test("stuck hello alarm is rebuilt when the background wakes", async () => {
+  alarms["kd-hello"] = { name: "kd-hello", periodInMinutes: 1, scheduledTime: Date.now() - 3 * 3600 * 1000 };
+  assert.equal(await background.ensureHeartbeat(), true);
+  assert.ok(alarms["kd-hello"].scheduledTime > Date.now());
+  // Sağlam bir zamanlayıcıya dokunulmaz.
+  const scheduled = alarms["kd-hello"].scheduledTime;
+  assert.equal(await background.ensureHeartbeat(), false);
+  assert.equal(alarms["kd-hello"].scheduledTime, scheduled);
+  // Hiç yoksa kurulur.
+  delete alarms["kd-hello"];
+  assert.equal(await background.ensureHeartbeat(), true);
+  assert.ok(alarms["kd-hello"]);
+});
+
+test("browser activity says hello, at most every 30 seconds", async () => {
+  appRunning = true;
+  assert.equal(await background.helloOnActivity(), true);
+  assert.equal(hellos, 1);
+  // Sekme değişimi, sayfa yüklenmesi, pencere odağı: hemen ardından gelenler sinyal göndermez.
+  for (const listener of listeners["tabs.onActivated"]) await listener({ tabId: 1 });
+  for (const listener of listeners["windows.onFocusChanged"]) await listener(3);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(hellos, 1);
+  session.lastHello = Date.now() - 31000;
+  for (const listener of listeners["tabs.onUpdated"]) await listener(1, { status: "complete" });
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(hellos, 2);
+  // Odak tarayıcıdan çıkınca sinyal yok.
+  session.lastHello = 0;
+  for (const listener of listeners["windows.onFocusChanged"]) await listener(-1);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(hellos, 2);
 });

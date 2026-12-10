@@ -6,6 +6,20 @@ import Testing
 @Suite("Link tanıma")
 @MainActor
 struct DownloadSourceTests {
+    @Test("Girişsiz Vimeo linki yt-dlp'ye oynatıcı adresiyle verilir")
+    func vimeoPlayerAddress() {
+        let loggedIn = [BrowserCookie(domain: ".vimeo.com", path: "/", name: "vimeo", value: "x", secure: true)]
+        #expect(DownloadSource.ytDlpAddress(for: "https://vimeo.com/1253348279", cookies: nil) == "https://player.vimeo.com/video/1253348279")
+        #expect(DownloadSource.ytDlpAddress(for: "https://www.vimeo.com/76979871/", cookies: []) == "https://player.vimeo.com/video/76979871")
+        #expect(DownloadSource.ytDlpAddress(for: "https://vimeo.com/123/abc9f", cookies: nil) == "https://player.vimeo.com/video/123?h=abc9f")
+        // Giriş yapılmış, kanal/vitrin adresi ya da başka site: değişmez.
+        for link in ["https://vimeo.com/channels/staffpicks/1253616377", "https://vimeo.com/showcase/1/video/2",
+                     "https://player.vimeo.com/video/5", "https://www.youtube.com/watch?v=1"] {
+            #expect(DownloadSource.ytDlpAddress(for: link, cookies: nil) == link)
+        }
+        #expect(DownloadSource.ytDlpAddress(for: "https://vimeo.com/1253348279", cookies: loggedIn) == "https://vimeo.com/1253348279")
+    }
+
     @Test("Video siteleri ve alt alan adları yt-dlp'ye gider", arguments: [
         "https://www.youtube.com/watch?v=abc", "https://youtu.be/abc", "https://m.youtube.com/watch?v=1",
         "https://vimeo.com/1234", "https://x.com/user/status/1", "https://www.instagram.com/reel/x",

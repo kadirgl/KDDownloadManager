@@ -29,6 +29,21 @@ public class LinkProbeTests : IDisposable
         Assert.Equal("Kurulum.exe", outcome.Info.Name);
     }
 
+    [WindowsFact]
+    public async Task WebPagesFindTheirVideo()
+    {
+        // Listede olmayan bir sitenin sayfası: dosya diye HTML'i inmesin, içindeki video bulunsun (Mac: webPages).
+        server.Route("/konusma", TestServer.Response.Text("<html><head><title>Konuşma</title></head><body><video src=\"/klip.mp4\" width=\"640\" height=\"360\"></video></body></html>",
+            new() { ["Content-Type"] = "text/html; charset=utf-8" }));
+        server.Route("/klip.mp4", TestServer.Response.File(TestServer.Pattern(50_000), new() { ["Content-Type"] = "video/mp4" }));
+        server.Route("/yazi", TestServer.Response.Text("<html><body><p>Yalnızca yazı</p></body></html>", new() { ["Content-Type"] = "text/html" }));
+        server.Route("/rapor", TestServer.Response.Text("<html></html>", new() { ["Content-Type"] = "text/html", ["Content-Disposition"] = "attachment; filename=rapor.html" }));
+        var video = Assert.IsType<LinkProbe.Outcome.Video>(await LinkProbe.Check(server.Url("/konusma")));
+        Assert.NotEmpty(video.Formats.Options);
+        Assert.IsType<LinkProbe.Outcome.Invalid>(await LinkProbe.Check(server.Url("/yazi")));
+        Assert.Equal("rapor.html", Assert.IsType<LinkProbe.Outcome.File>(await LinkProbe.Check(server.Url("/rapor"))).Info.Name);
+    }
+
     [Fact]
     public async Task NotResumableNameFromPath()
     {
@@ -85,6 +100,36 @@ public class LinkProbeTests : IDisposable
 
 /// <summary>Eklentinin konuştuğu yerel kapı, test portunda (Mac: BridgeTests.swift).</summary>
 [Collection("bridge")]
+/// <summary>The program on the other end of a local connection (PeerProcess; macOS: PeerAppTests).</summary>
+public class PeerProcessTests
+{
+    [WindowsFact]
+    public async Task FindsConnectingProcess()
+    {
+        var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        listener.Start();
+        var serverPort = ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
+        // Another process connects (the test's own process is skipped by the search).
+        using var curl = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
+            Path.Combine(Environment.SystemDirectory, "curl.exe"), $"-s -m 20 http://127.0.0.1:{serverPort}/") { UseShellExecute = false, CreateNoWindow = true })!;
+        try
+        {
+            using var client = await listener.AcceptTcpClientAsync().WaitAsync(TimeSpan.FromSeconds(15));
+            var clientPort = ((System.Net.IPEndPoint)client.Client.RemoteEndPoint!).Port;
+            Assert.Equal(curl.Id, PeerProcess.Pid(clientPort, serverPort));
+            Assert.EndsWith(@"\curl.exe", PeerProcess.ExePath(curl.Id), StringComparison.OrdinalIgnoreCase);
+            Assert.Null(PeerProcess.Pid(clientPort + 1, serverPort));
+            // Not a browser: the name the extension reports is used.
+            Assert.Null(BrowserExtension.ConnectingBrowser(clientPort, serverPort));
+        }
+        finally
+        {
+            try { curl.Kill(); } catch { }
+            listener.Stop();
+        }
+    }
+}
+
 public class BridgeTests : IDisposable
 {
     readonly List<List<DownloadRequest>> added = [];

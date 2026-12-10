@@ -97,6 +97,7 @@ public static class BrowserExtension
                 if (In("-nightly")) return Make("Brave Nightly", "brave", "brave://extensions", "Brave");
                 return Make("Brave", "brave", "brave://extensions");
             case "vivaldi.exe":
+                // Vivaldi reports no brand of its own or Chrome's; the bridge names it from its process (PeerProcess).
                 return Make("Vivaldi", "vivaldi", "vivaldi://extensions", UnnamedBrowser);
             case "opera.exe" or "launcher.exe" when In("opera"):
                 return In("opera gx") ? Make("Opera GX", "opera", "opera://extensions") : Make("Opera", "opera", "opera://extensions");
@@ -104,6 +105,17 @@ public static class BrowserExtension
                 return Make("Yandex Browser", "browser", "browser://extensions", "YaBrowser", "Yandex");
         }
         return null;
+    }
+
+    /// <summary>The supported browser connecting to the bridge from <paramref name="clientPort"/> (PeerProcess); null when
+    /// it isn't found or isn't one of ours, then the name the extension reports is used.</summary>
+    public static string? ConnectingBrowser(int clientPort, int serverPort)
+    {
+        try
+        {
+            return PeerProcess.Pid(clientPort, serverPort) is { } pid && PeerProcess.ExePath(pid) is { } exe ? Classify(exe)?.Name : null;
+        }
+        catch { return null; }
     }
 
     static (DateTimeOffset date, List<Browser> browsers)? cache;

@@ -8,9 +8,20 @@ public sealed record VideoFormats(string Title, double? Duration, List<VideoForm
 {
     public sealed record Option(VideoQuality Quality, long? Size);
 
-    public sealed class FetchException(string message, bool timedOut = false) : Exception(message)
+    /// <param name="specific">The message comes from yt-dlp's reason (sign-in needed, DNS, private video…), not the generic one.</param>
+    public sealed class FetchException(string message, bool timedOut = false, bool specific = false) : Exception(message)
     {
         public bool TimedOut { get; } = timedOut;
+        public bool Specific { get; } = specific;
+    }
+
+    /// <summary>The last "ERROR:" line of yt-dlp's error output in the user's words (ErrorText); null without one.</summary>
+    public static string? FailureReason(string? standardError)
+    {
+        var line = (standardError ?? "").Split('\n').Select(l => l.Trim()).LastOrDefault(l => l.StartsWith("ERROR:"));
+        if (line == null || line.Length <= "ERROR:".Length) return null;
+        var text = ErrorText.YtDlp(line["ERROR:".Length..].Trim(), 1);
+        return text.Length > 220 ? text[..219] + "…" : text;
     }
 
     public static readonly TimeSpan Deadline = TimeSpan.FromSeconds(20);
@@ -52,9 +63,9 @@ public sealed record VideoFormats(string Title, double? Duration, List<VideoForm
                 arguments.AddRange(["--cookies", file]);
             }
             arguments.AddRange(ListingArguments);
-            arguments.AddRange(["--", url]);
+            arguments.AddRange(["--", DownloadSources.YtDlpAddress(url, cookies)]);
 
-            var (data, exit, timedOut) = await Task.Run(async () =>
+            var (data, exit, timedOut, errors) = await Task.Run(async () =>
             {
                 using var job = new ProcessJob();
                 using var process = ProcessJob.Start(Tools.StartInfo(binary, arguments), job);
@@ -70,11 +81,11 @@ public sealed record VideoFormats(string Title, double? Duration, List<VideoForm
                     await process.WaitForExitAsync();
                 }
                 var text = await output;
-                await error;
-                return (text, process.ExitCode, killed);
+                return (text, process.ExitCode, killed, await error);
             });
             if (timedOut) throw new FetchException(L.T("Video bilgisi zamanında alınamadı"), true);
-            if (exit != 0) throw new FetchException(L.T("Video bilgisi alınamadı"));
+            // The reason is in yt-dlp's output (sign-in needed, DNS, private video…); the generic message only without one.
+            if (exit != 0) throw FailureReason(errors) is { } reason ? new FetchException(reason, specific: true) : new FetchException(L.T("Video bilgisi alınamadı"));
             var info = JsonNode.Parse(data) ?? throw new FetchException(L.T("Video bilgisi alınamadı"));
             if (info["formats"] == null && info["url"] == null && info["entries"] is JsonArray { Count: > 0 } entries) info = entries[0]!;
             return Parse(info);

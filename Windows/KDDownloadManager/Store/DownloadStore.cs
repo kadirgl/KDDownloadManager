@@ -152,6 +152,8 @@ public sealed class DownloadStore : INotifyPropertyChanged
     {
         var current = new Dictionary<Guid, DownloadStatus>();
         var finished = false;
+        var pages = new List<DownloadItem>();
+        var sharedFiles = new List<DownloadItem>();
         foreach (var item in Items)
         {
             current[item.Id] = item.Status;
@@ -159,6 +161,17 @@ public sealed class DownloadStore : INotifyPropertyChanged
             switch (item.Status.Kind)
             {
                 case StatusKind.Completed:
+                    if (VideoPageInsteadOfFile(item) != null)
+                    {
+                        // A page came down as the file; the page's video replaces it (after the loop: the list changes).
+                        pages.Add(item);
+                        continue;
+                    }
+                    if (SharesFile(item))
+                    {
+                        sharedFiles.Add(item);
+                        continue;
+                    }
                     if (WebPageInsteadOfFile(item) is { } page)
                     {
                         try { File.Delete(page); } catch { }
@@ -179,6 +192,8 @@ public sealed class DownloadStore : INotifyPropertyChanged
             }
         }
         lastStatuses = current;
+        foreach (var page in pages) ReplaceWithVideo(page);
+        foreach (var item in sharedFiles) DownloadUnderNewName(item);
         if (finished && !HasActive && !HasFailures) FinishedAt = DateTimeOffset.Now;
     }
 
@@ -212,17 +227,90 @@ public sealed class DownloadStore : INotifyPropertyChanged
         var file = item.Destination ?? Path.Combine(item.Folder, item.FileName);
         var ext = Path.GetExtension(file).TrimStart('.').ToLowerInvariant();
         if (ext.Length == 0 || new[] { "html", "htm", "xhtml", "php", "asp", "aspx", "jsp", "txt", "xml", "svg" }.Contains(ext)) return null;
+        return IsWebPage(file) ? file : null;
+    }
+
+    /// <summary>
+    /// A download whose address is a page (no extension or php/aspx…, HTML inside): a page of a site not on the list
+    /// added with several links, "Open with" or by dragging came down as the page's HTML (TED, news sites). Files
+    /// named .html on purpose are left alone (macOS: videoPageInsteadOfFile).
+    /// </summary>
+    public static string? VideoPageInsteadOfFile(DownloadItem item)
+    {
+        if (item.Source != DownloadSource.Direct || !Uri.TryCreate(item.Url, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https"))
+            return null;
+        var file = item.Destination ?? Path.Combine(item.Folder, item.FileName);
+        var ext = Path.GetExtension(file).TrimStart('.').ToLowerInvariant();
+        if (!(ext.Length == 0 || new[] { "php", "asp", "aspx", "jsp", "cfm" }.Contains(ext))) return null;
+        return IsWebPage(file) ? file : null;
+    }
+
+    /// <summary>The page's video (yt-dlp) in place of the page that came down as a file; without a video that
+    /// download fails with the reason ("no downloadable video on this page").</summary>
+    void ReplaceWithVideo(DownloadItem page)
+    {
+        var index = Items.FindIndex(i => i.Id == page.Id);
+        if (index < 0) return;
+        if (VideoPageInsteadOfFile(page) is { } file) try { File.Delete(file); } catch { }
+        engine.Cancel(page);
+        page.PropertyChanged -= OnItemChanged;
+        var video = new DownloadItem(page.Url, folder: page.Folder, forceVideo: true)
+        {
+            Referrer = page.Referrer, UserAgent = page.UserAgent, SpeedLimit = page.SpeedLimit,
+        };
+        Items[index] = video;
+        Watch(video);
+        if (Selection == page.Id) Selection = video.Id;
+        lastStatuses.Remove(page.Id);
+        lastStatuses[video.Id] = video.Status;
+        engine.Start(video);
+        ItemsChanged?.Invoke();
+        Save();
+    }
+
+    /// <summary>
+    /// The same video added again from another address (youtu.be and youtube.com, a page and its embedded player): yt-dlp
+    /// found the file of the same name and said "finished" without downloading, so two rows showed one file (deleting one
+    /// with its file took the other's too). macOS: sharesFile.
+    /// </summary>
+    bool SharesFile(DownloadItem item)
+    {
+        if (item.Source != DownloadSource.Video || item.Destination is not { } destination) return false;
+        var path = Path.GetFullPath(destination);
+        return Items.Any(other => other.Id != item.Id && other.Destination is { } d
+            && string.Equals(Path.GetFullPath(d), path, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>Downloaded again as its own copy, "Title (1).mp4" (like "Download anyway" in Add link).</summary>
+    void DownloadUnderNewName(DownloadItem item)
+    {
+        if (item.Destination is not { } destination) return;
+        var folder = Path.GetDirectoryName(destination) ?? item.Folder;
+        var name = FreshName(Path.GetFileName(destination), folder, keepExtension: false);
+        item.PreferredName = name;
+        item.FileName = name + Path.GetExtension(destination);
+        item.Destination = null;
+        item.DownloadedBytes = 0;
+        item.TotalBytes = 0;
+        item.CompletedAt = null;
+        engine.Start(item);
+        Save();
+    }
+
+    /// <summary>Small (under 2 MB) and starting with "&lt;!doctype html" or "&lt;html".</summary>
+    static bool IsWebPage(string file)
+    {
         try
         {
             var info = new System.IO.FileInfo(file);
-            if (!info.Exists || info.Length == 0 || info.Length >= 2_000_000) return null;
+            if (!info.Exists || info.Length == 0 || info.Length >= 2_000_000) return false;
             using var stream = info.OpenRead();
             var buffer = new byte[512];
             var read = stream.Read(buffer, 0, buffer.Length);
             var head = System.Text.Encoding.UTF8.GetString(buffer, 0, read).Trim().ToLowerInvariant();
-            return head.StartsWith("<!doctype html") || head.StartsWith("<html") ? file : null;
+            return head.StartsWith("<!doctype html") || head.StartsWith("<html");
         }
-        catch { return null; }
+        catch { return false; }
     }
 
     public List<DownloadItem> VisibleItems
@@ -248,9 +336,11 @@ public sealed class DownloadStore : INotifyPropertyChanged
 
     // MARK: Actions
 
-    public void AddLinks(string text, VideoQuality quality = VideoQuality.Auto, long? speedLimit = null, bool startPaused = false, string? saveAs = null)
+    /// <param name="videoPages">Page addresses Add link found a video in: downloaded as videos by yt-dlp.</param>
+    public void AddLinks(string text, VideoQuality quality = VideoQuality.Auto, long? speedLimit = null, bool startPaused = false, string? saveAs = null,
+        IReadOnlySet<string>? videoPages = null)
     {
-        var requests = ParseLinks(text).Select(url => new DownloadRequest(url, quality: quality)).ToList();
+        var requests = ParseLinks(text).Select(url => new DownloadRequest(url, quality: quality) { Video = videoPages?.Contains(url) == true ? true : null }).ToList();
         if (requests.Count == 1 && !string.IsNullOrEmpty(saveAs)) requests[0].SaveAs = saveAs;
         Insert(requests.Where(r => DownloadSources.LooksLikeLink(r.Url)).ToList(), speedLimit, startPaused);
     }

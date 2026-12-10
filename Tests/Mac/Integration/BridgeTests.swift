@@ -17,7 +17,7 @@ struct BridgeTests {
     static let recorder = Recorder()
     static let bridge: ExtensionBridge = {
         TestEnvironment.prepare()
-        let bridge = ExtensionBridge(onAdd: { recorder.added.append($0) }, onHello: { recorder.hellos.append($0) })
+        let bridge = ExtensionBridge(onAdd: { recorder.added.append($0) }, onHello: { name, _ in recorder.hellos.append(name) })
         bridge.start()
         return bridge
     }()

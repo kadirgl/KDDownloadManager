@@ -97,6 +97,7 @@ public sealed class ExtensionBridge
             Request? request;
             try { request = await Read(stream); }
             catch { request = null; }
+            var clientPort = (client.Client.RemoteEndPoint as IPEndPoint)?.Port ?? 0;
             (int status, JsonNode? body, string? origin) reply;
             if (request == null) reply = (400, Error(L.T("Geçersiz istek")), null);
             else
@@ -104,7 +105,7 @@ public sealed class ExtensionBridge
                 var done = new TaskCompletionSource<(int, JsonNode?, string?)>();
                 ui.Post(async _ =>
                 {
-                    try { done.SetResult(await Respond(request)); }
+                    try { done.SetResult(await Respond(request, clientPort)); }
                     catch (Exception e) { done.SetResult((500, Error(e.Message), request.Headers.GetValueOrDefault("origin"))); }
                 }, null);
                 reply = await done.Task;
@@ -165,7 +166,7 @@ public sealed class ExtensionBridge
         try { return JsonNode.Parse(body); } catch { return null; }
     }
 
-    async Task<(int, JsonNode?, string?)> Respond(Request request)
+    async Task<(int, JsonNode?, string?)> Respond(Request request, int clientPort)
     {
         if (!request.Headers.TryGetValue("origin", out var origin) || !AllowedOrigins.Contains(origin))
             return (403, Error(L.T("Bu kaynaktan istek kabul edilmiyor")), null);
@@ -182,8 +183,11 @@ public sealed class ExtensionBridge
             {
                 var hello = Parse(request.Body);
                 var browser = hello?["browser"] is JsonValue b && b.TryGetValue<string>(out var name) ? name[..Math.Min(60, name.Length)] : L.T("Tarayıcı");
+                // The reported brand doesn't tell every browser apart (Vivaldi says it's Chrome): the process that sent the
+                // request names it when it's a known browser. The connection stays open until the reply.
+                var detected = clientPort > 0 ? await Task.Run(() => BrowserExtension.ConnectingBrowser(clientPort, Port)) : null;
                 // Which copy is talking (store or developer-mode) shows in its origin.
-                onHello(browser, origin == "chrome-extension://" + BrowserExtension.UnpackedExtensionId);
+                onHello(detected ?? browser, origin == "chrome-extension://" + BrowserExtension.UnpackedExtensionId);
                 var reply = new JsonObject
                 {
                     ["app"] = "KD Download Manager",

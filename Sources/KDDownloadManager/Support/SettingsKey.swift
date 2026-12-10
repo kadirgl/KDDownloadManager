@@ -56,6 +56,9 @@ enum SettingsKey {
     static let importedDevelopmentSettings = "importedDevelopmentSettings"
     /// İlk kurulumda "Oturum açınca başlat" açılacak; uygulama Uygulamalar'a taşındıktan sonra yapılır (bkz. AppDelegate).
     static let launchAtLoginPending = "launchAtLoginPending"
+    /// İlk açılışta panel kendiliğinden açılıp kurulum ekranını gösterir (uygulama yalnızca menü çubuğunda; yeni
+    /// kullanıcı açıldığını fark etmiyordu).
+    static let welcomePending = "welcomePending"
 
     /// Yeni kurulumun varsayılanları: oturum açınca başlat ve bildirimler açık, menü çubuğunda toplam hız kapalı.
     /// Önceki bir sürümü kurulu olanların (importedDevelopmentSettings her paketli sürümün ilk açılışında yazılıyor)
@@ -65,6 +68,7 @@ enum SettingsKey {
         defaults.set(false, forKey: showSpeedInMenuBar)
         for key in [notifyOnAdd, notifyOnFinish, notifyOnFail] { defaults.set(true, forKey: key) }
         defaults.set(true, forKey: launchAtLoginPending)
+        defaults.set(true, forKey: welcomePending)
     }
 
     /// `swift run` ile çalışırken ayarlar "KDDownloadManager" alanına yazılıyor, .app ise paket kimliğini

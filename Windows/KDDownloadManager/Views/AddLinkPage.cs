@@ -90,10 +90,12 @@ public sealed class AddLinkPage : UserControl
     List<string> Links => DownloadStore.ParseLinks(editor.Text);
     string? Single => Links is { Count: 1 } l ? l[0] : null;
     DownloadSource? SingleSource => Single is { } s ? DownloadSources.Detect(s) : null;
-    bool HasVideoLinks => Links.Any(l => DownloadSources.Detect(l) == DownloadSource.Video);
+    /// <summary>The single link is a site's page and a video was found in it: downloaded as a video.</summary>
+    bool PageVideo => SingleSource == DownloadSource.Direct && !checking && outcome is LinkProbe.Outcome.Video;
+    bool HasVideoLinks => PageVideo || Links.Any(l => DownloadSources.Detect(l) == DownloadSource.Video);
     DownloadItem? Duplicate => Single is { } s ? store.ExistingItem(s) : null;
     bool TextIsInvalid => editor.Text.Trim().Length > 0 && Links.Count == 0;
-    bool ShowsNameField => Duplicate != null || SingleSource == DownloadSource.Direct;
+    bool ShowsNameField => Duplicate != null || (SingleSource == DownloadSource.Direct && !PageVideo);
 
     string? InvalidReason
     {
@@ -153,7 +155,7 @@ public sealed class AddLinkPage : UserControl
             outcome = result;
             checking = false;
             slow = false;
-            if (SingleSource == DownloadSource.Direct && !nameEdited)
+            if (SingleSource == DownloadSource.Direct && !nameEdited && result is not LinkProbe.Outcome.Video)
                 nameBox.Text = result is LinkProbe.Outcome.File { Info.Name: { } found } ? found : new DownloadItem(link).FileName;
             Render();
         }
@@ -312,7 +314,8 @@ public sealed class AddLinkPage : UserControl
 
     UIElement FoundCard(string link)
     {
-        var source = DownloadSources.Detect(link);
+        // A link whose page holds a video (sites not on the list) shows as a video.
+        var source = outcome is LinkProbe.Outcome.Video ? DownloadSource.Video : DownloadSources.Detect(link);
         string title = outcome switch
         {
             LinkProbe.Outcome.Video v => v.Formats.Title + (quality == VideoQuality.Audio ? ".mp3" : ".mp4"),
@@ -365,10 +368,11 @@ public sealed class AddLinkPage : UserControl
             column.Children.Add(Ui.Row(8, Ui.Icon("", 12, Theme.Brush(Theme.Warning)), Ui.Text(warning.Message, 12, wrap: true),
                 Ui.Pill(L.T("Tekrar dene"), () => { probedLink = null; OnTextChanged(); }, height: 24, fontSize: 11)));
         }
-        if (outcome is LinkProbe.Outcome.VideoUnknown)
+        if (outcome is LinkProbe.Outcome.VideoUnknown unknown)
         {
             column.Children.Add(Ui.Divider());
-            column.Children.Add(Ui.Secondary(L.T("Video bilgisi şimdi alınamadı; indirme sırasında yeniden denenecek."), 11.5, wrap: true));
+            column.Children.Add(Ui.Secondary(unknown.Reason is { } reason ? L.F("Video bilgisi alınamadı: %@", reason)
+                : L.T("Video bilgisi şimdi alınamadı; indirme sırasında yeniden denenecek."), 11.5, wrap: true));
         }
         return Ui.Card(column);
     }
@@ -410,7 +414,7 @@ public sealed class AddLinkPage : UserControl
     {
         if (Links.Count == 0 || InvalidReason != null) return;
         var saveAs = ShowsNameField ? DownloadStore.SanitizedFileName(nameBox.Text) : null;
-        store.AddLinks(editor.Text, quality, speedLimit, !startNow, saveAs);
+        store.AddLinks(editor.Text, quality, speedLimit, !startNow, saveAs, PageVideo ? Links.ToHashSet() : null);
     }
 
     async Task ChooseFolder()

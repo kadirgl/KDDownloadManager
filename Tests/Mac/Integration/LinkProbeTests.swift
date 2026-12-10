@@ -55,6 +55,22 @@ struct LinkProbeTests {
         }
     }
 
+    @Test("Sitenin sayfası (HTML): içindeki video bulunur; video yoksa dosya diye sayfa indirilmez")
+    func webPages() async {
+        server.route("/konusma", .file(Data(#"<html><head><title>Konuşma</title></head><body><video src="/klip.mp4" width="640" height="360"></video></body></html>"#.utf8),
+                                       headers: ["Content-Type": "text/html; charset=utf-8"]))
+        server.route("/klip.mp4", .file(.pattern(size: 50_000), headers: ["Content-Type": "video/mp4"]))
+        server.route("/yazi", .file(Data("<html><body><p>Yalnızca yazı</p></body></html>".utf8), headers: ["Content-Type": "text/html"]))
+        server.route("/rapor", .file(Data("<html></html>".utf8), headers: ["Content-Type": "text/html", "Content-Disposition": "attachment; filename=rapor.html"]))
+        guard case .video(let formats) = await LinkProbe.check(server.url("/konusma")) else {
+            Issue.record("sayfadaki video bulunmadı"); return
+        }
+        #expect(!formats.options.isEmpty)
+        guard case .invalid = await LinkProbe.check(server.url("/yazi")) else { Issue.record("videosuz sayfa geçersiz sayılmadı"); return }
+        // Ek olarak gönderilen HTML dosyası dosyadır.
+        #expect(file(await LinkProbe.check(server.url("/rapor")))?.name == "rapor.html")
+    }
+
     @Test("Kapalı port: sunucuya bağlanılamadı")
     func refused() async throws {
         let closed = try await TestHTTPServer()

@@ -35,7 +35,8 @@ final class ExtensionBridge {
     private static let maxLinksPerRequest = 100
 
     private let onAdd: ([DownloadRequest]) -> Void
-    private let onHello: (String) -> Void
+    /// Tarayıcının adı ve bu adın bağlanan süreçten bulunup bulunmadığı (bulunamazsa eklentinin bildirdiği ad).
+    private let onHello: (String, Bool) -> Void
     private var listener: NWListener?
 
     /// yt-dlp'nin kalite listesi birkaç saniye sürüyor; açılır pencere tekrar açıldığında beklemesin.
@@ -47,7 +48,7 @@ final class ExtensionBridge {
     private static let failureCacheLifetime: TimeInterval = 60
     private var formatsLookups: [String: Task<Result<VideoFormats, Error>, Never>] = [:]
 
-    init(onAdd: @escaping ([DownloadRequest]) -> Void, onHello: @escaping (String) -> Void) {
+    init(onAdd: @escaping ([DownloadRequest]) -> Void, onHello: @escaping (String, Bool) -> Void) {
         self.onAdd = onAdd
         self.onHello = onHello
     }
@@ -77,6 +78,13 @@ final class ExtensionBridge {
     }
 
     // MARK: - Bağlantılar
+
+    private nonisolated static func connectingBrowser(clientPort: UInt16?) async -> String? {
+        guard let clientPort else { return nil }
+        return await Task.detached(priority: .userInitiated) {
+            BrowserExtension.connectingBrowser(clientPort: clientPort, serverPort: port)
+        }.value
+    }
 
     private func accept(_ connection: NWConnection) {
         connection.start(queue: .main)
@@ -122,13 +130,19 @@ final class ExtensionBridge {
 
         case ("POST", "/hello"):
             let hello = try? JSONDecoder().decode(JSONValue.self, from: request.body)
-            let browser = hello?["browser"]?.stringValue.map { String($0.prefix(60)) } ?? String(localized: "Tarayıcı")
-            onHello(browser)
-            // Çerezi gereken video siteleri; eklenti hemen /cookies ile gönderir.
-            let wanted = JSONValue.array(CookieVault.shared.wantedSites.map { .string($0) })
-            var reply: [String: JSONValue] = ["app": "KD Download Manager", "wantsCookies": wanted]
-            if let version = BrowserExtension.installedVersion { reply["extensionVersion"] = .string(version) }
-            Self.send(status: 200, .object(reply), origin: origin, on: connection)
+            let reported = hello?["browser"]?.stringValue.map { String($0.prefix(60)) } ?? String(localized: "Tarayıcı")
+            let clientPort: UInt16? = if case .hostPort(_, let port) = connection.endpoint { port.rawValue } else { nil }
+            Task {
+                // Eklentinin bildirdiği marka her tarayıcıyı ayırmıyor (Vivaldi kendini Chrome diye tanıtıyor); isteği
+                // gönderen süreç bulunursa onun adı kullanılır. Bağlantı cevap gidene kadar açık kalıyor.
+                let detected = await Self.connectingBrowser(clientPort: clientPort)
+                self.onHello(detected ?? reported, detected != nil)
+                // Çerezi gereken video siteleri; eklenti hemen /cookies ile gönderir.
+                let wanted = JSONValue.array(CookieVault.shared.wantedSites.map { .string($0) })
+                var reply: [String: JSONValue] = ["app": "KD Download Manager", "wantsCookies": wanted]
+                if let version = BrowserExtension.installedVersion { reply["extensionVersion"] = .string(version) }
+                Self.send(status: 200, .object(reply), origin: origin, on: connection)
+            }
 
         case ("POST", "/cookies"):
             struct Payload: Decodable {

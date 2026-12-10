@@ -56,7 +56,7 @@ enum BrowserExtension {
         return true
     }
 
-    private static let candidates: [(name: String, bundleID: String, page: String, data: String, signal: [String])] = [
+    private nonisolated static let candidates: [(name: String, bundleID: String, page: String, data: String, signal: [String])] = [
         ("Google Chrome", "com.google.Chrome", "chrome://extensions", "Google/Chrome", ["Google Chrome"]),
         ("Google Chrome Beta", "com.google.Chrome.beta", "chrome://extensions", "Google/Chrome Beta", ["Google Chrome"]),
         ("Google Chrome Dev", "com.google.Chrome.dev", "chrome://extensions", "Google/Chrome Dev", ["Google Chrome"]),
@@ -104,6 +104,25 @@ enum BrowserExtension {
                         signalNames: candidate.signal)
             }
         }
+    }
+
+    /// Köprüye `clientPort`tan bağlanan tarayıcının adı (PeerApp); bulunamazsa nil, eklentinin bildirdiği ad kullanılır.
+    nonisolated static func connectingBrowser(clientPort: UInt16, serverPort: UInt16) -> String? {
+        PeerApp.pid(clientPort: clientPort, serverPort: serverPort).flatMap(PeerApp.path(of:)).flatMap(browserName(processPath:))
+    }
+
+    /// Bir sürecin ait olduğu tarayıcı: listedekiler için listedeki ad (Vivaldi, Chrome Beta…), listede olmayan
+    /// Chromium tarayıcıları için uygulamanın adı (Dia, Comet…). Tarayıcı olmayan programlar için nil.
+    nonisolated static func browserName(processPath path: String) -> String? {
+        guard let appURL = PeerApp.appBundle(containing: path), let bundle = Bundle(url: appURL),
+              let id = bundle.bundleIdentifier else { return nil }
+        if let known = candidates.first(where: { $0.bundleID == id }) { return known.name }
+        // Chromium'un ağ süreci paketin Frameworks klasöründeki "<Ad> Helper"; başka uygulamalar sayılmaz.
+        guard path.contains(".app/Contents/Frameworks/"), path.contains(" Helper") else { return nil }
+        let name = bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String
+            ?? bundle.object(forInfoDictionaryKey: "CFBundleName") as? String
+            ?? appURL.deletingPathExtension().lastPathComponent
+        return name.isEmpty ? nil : String(name.prefix(60))
     }
 
     // MARK: - Kurulu mu?

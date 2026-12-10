@@ -24,6 +24,20 @@ public class LinkTests
     }
 
     [Fact]
+    public void VimeoPlayerAddress()
+    {
+        // Girişsiz vimeo.com/ID yt-dlp'de "web client only works when logged-in" veriyor; oynatıcı adresi iniyor.
+        BrowserCookie[] loggedIn = [new() { Domain = ".vimeo.com", Path = "/", Name = "vimeo", Value = "x", Secure = true }];
+        Assert.Equal("https://player.vimeo.com/video/1253348279", DownloadSources.YtDlpAddress("https://vimeo.com/1253348279", null));
+        Assert.Equal("https://player.vimeo.com/video/76979871", DownloadSources.YtDlpAddress("https://www.vimeo.com/76979871/", []));
+        Assert.Equal("https://player.vimeo.com/video/123?h=abc9f", DownloadSources.YtDlpAddress("https://vimeo.com/123/abc9f", null));
+        foreach (var link in new[] { "https://vimeo.com/channels/staffpicks/1253616377", "https://vimeo.com/showcase/1/video/2",
+                     "https://player.vimeo.com/video/5", "https://www.youtube.com/watch?v=1" })
+            Assert.Equal(link, DownloadSources.YtDlpAddress(link, null));
+        Assert.Equal("https://vimeo.com/1253348279", DownloadSources.YtDlpAddress("https://vimeo.com/1253348279", loggedIn));
+    }
+
+    [Fact]
     public void StreamsTorrentsAndFiles()
     {
         Assert.Equal(DownloadSource.Video, DownloadSources.Detect("https://cdn.example.com/live/master.m3u8?token=1"));
@@ -208,6 +222,22 @@ public class FormatTests
         Assert.Contains("403", ErrorText.YtDlp("[generic] index: Unable to download webpage: HTTP Error 403: Forbidden (caused by <HTTPError 403: Forbidden>)", 1));
         Assert.Equal("Siteye bağlanılamadı; internet bağlantınızı kontrol edin",
             ErrorText.YtDlp("[generic] x: Unable to download webpage: <urlopen error [Errno 11001] getaddrinfo failed>", 1));
+        Assert.StartsWith("DNS sunucusu sitenin adresini vermedi", ErrorText.YtDlp("[vimeo] 1: Unable to download webpage: Failed to perform, curl: (6) " +
+            "Could not resolve host: vimeo.com (DNS server returned answer with no data). See https://curl.se/libcurl/c/libcurl-errors.html", 1));
+    }
+
+    [Fact]
+    public void FormatsFailureReason()
+    {
+        // Kalite listesi alınamayınca yt-dlp'nin sebebi gösterilir (Mac: formatsFailureReason).
+        var vimeo = "WARNING: [vimeo] eski sürüm\r\nERROR: [vimeo] 1253348279: The web client only works when logged-in. Use --cookies, " +
+            "--cookies-from-browser, --username and --password, --netrc-cmd, or --netrc (vimeo) to provide account credentials.\r\n";
+        Assert.Equal("Video giriş gerektiriyor; sayfayı Chrome'da açıp eklentiyle indirin", VideoFormats.FailureReason(vimeo));
+        Assert.Equal("Video gizli; yalnızca sahibi izleyebilir", VideoFormats.FailureReason("ERROR: [youtube] abc: Private video. Sign in if you've been granted access"));
+        Assert.Equal("Bu sayfada indirilebilir video bulunamadı", VideoFormats.FailureReason("ERROR: [generic] Unsupported URL: https://example.com/"));
+        Assert.Null(VideoFormats.FailureReason("WARNING: yalnızca uyarı\n"));
+        Assert.Null(VideoFormats.FailureReason(null));
+        Assert.Equal(220, VideoFormats.FailureReason("ERROR: [site] 1: " + new string('x', 500))!.Length);
     }
 
     [Fact]

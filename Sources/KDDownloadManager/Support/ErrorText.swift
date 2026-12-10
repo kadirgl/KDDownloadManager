@@ -49,6 +49,13 @@ enum ErrorText {
              String(localized: "Video kullanılamıyor ya da kaldırılmış")),
             (["Requested format is not available"], String(localized: "İstenen kalite bu videoda yok; Otomatik'i deneyin")),
             (["ffmpeg", "Postprocessing", "Conversion failed"], String(localized: "Video birleştirilemedi (ffmpeg)")),
+            // Vimeo "web client only works when logged-in", Instagram "login required", Reddit… Eklenti tarayıcının
+            // çerezlerini gönderdiği için Chrome'dan indirmek çalışıyor.
+            (["logged-in", "logged in", "login required", "account credentials", "authentication is required"],
+             String(localized: "Video giriş gerektiriyor; sayfayı Chrome'da açıp eklentiyle indirin")),
+            // DNS sunucusu cevap verdi ama adres yok (yt-dlp'nin tarayıcı gibi açtığı siteler için curl/c-ares: Vimeo,
+            // Instagram, TikTok…). Bazı modemler ve sanal makine ağları tarayıcı çalışırken böyle yapıyor.
+            (["answer with no data"], String(localized: "DNS sunucusu sitenin adresini vermedi; site tarayıcıda açılıyorsa başka bir DNS sunucusu (ör. 1.1.1.1) deneyin")),
             (["Unable to download webpage", "Failed to resolve", "nodename nor servname", "Name or service not known",
               "Connection refused", "Network is unreachable"], String(localized: "Siteye bağlanılamadı; internet bağlantınızı kontrol edin")),
             (["timed out"], String(localized: "Bağlantı zaman aşımına uğradı")),

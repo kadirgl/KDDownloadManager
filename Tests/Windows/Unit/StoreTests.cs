@@ -179,6 +179,57 @@ public class StoreTests
     }
 
     [Fact]
+    public void PageBecomesVideo()
+    {
+        // Several links pasted: a page of a site not on the list came down as HTML; its video replaces it (Mac: pageBecomesVideo).
+        var folder = TestEnvironment.Scratch();
+        store.AddLinks("https://haber.example/konusma\nhttps://haber.example/sayfa.html");
+        var page = store.Items.First(i => i.Url.EndsWith("/konusma"));
+        var html = store.Items.First(i => i.Url.EndsWith("/sayfa.html"));
+        foreach (var (item, name) in new[] { (page, "konusma"), (html, "sayfa.html") })
+        {
+            var file = Path.Combine(folder, name);
+            File.WriteAllText(file, "<!DOCTYPE html><html><video src=v.mp4>");
+            item.Destination = file;
+            item.Status = DownloadStatus.Completed;
+        }
+        var video = store.Items.First(i => i.Url == "https://haber.example/konusma");
+        Assert.Equal(DownloadSource.Video, video.Source);
+        Assert.NotEqual(page.Id, video.Id);
+        Assert.Equal(2, store.Items.Count);
+        Assert.False(File.Exists(Path.Combine(folder, "konusma")));
+        Assert.Contains("cancel:" + page.Id, engine.Calls);
+        Assert.Contains("start:" + video.Id, engine.Calls);
+        Assert.Contains(store.Items, i => i.Id == html.Id && i.Status.Kind == StatusKind.Completed);
+        Assert.True(File.Exists(Path.Combine(folder, "sayfa.html")));
+    }
+
+    [Fact]
+    public void SameVideoTwice()
+    {
+        // The same video from another address: yt-dlp finished on the existing file; it's downloaded again as its own copy.
+        var folder = TestEnvironment.Scratch();
+        var file = Path.Combine(folder, "Klip.mp4");
+        File.WriteAllText(file, "video");
+        store.AddLinks("https://www.youtube.com/watch?v=abc\nhttps://youtu.be/abc");
+        var first = store.Items.First(i => i.Url.Contains("watch"));
+        var second = store.Items.First(i => i.Url.Contains("youtu.be"));
+        first.FileName = "Klip.mp4";
+        first.Destination = file;
+        first.Status = DownloadStatus.Completed;
+        second.FileName = "Klip.mp4";
+        second.Destination = file;
+        second.Status = DownloadStatus.Completed;
+        Assert.Equal(StatusKind.Completed, first.Status.Kind);
+        Assert.Equal(file, first.Destination);
+        Assert.Equal("Klip (1)", second.PreferredName);
+        Assert.Equal("Klip (1).mp4", second.FileName);
+        Assert.Null(second.Destination);
+        Assert.Equal(2, engine.Calls.Count(c => c == "start:" + second.Id));
+        Assert.True(File.Exists(file));
+    }
+
+    [Fact]
     public void LoadsArchiveAndResumesQueued()
     {
         var archive = new DownloadArchive(Path.Combine(TestEnvironment.Scratch(), "downloads.json"));
@@ -226,6 +277,23 @@ public class StoreTests
         store.ExtensionDidConnect("Brave Test");
         Assert.Equal((true, true), ExtensionStatus.Copies(store, brave));
         Assert.Equal((false, false), ExtensionStatus.Copies(store, brave, DateTimeOffset.Now.AddMinutes(10)));
+    }
+
+    [Fact]
+    public void NamedFromProcessNotBrand()
+    {
+        // Vivaldi tells the extension it's Chrome; the bridge names it from the process that connected (PeerProcess).
+        var vivaldi = FakeBrowser("Vivaldi Test", [BrowserExtension.UnnamedBrowser + " Test"]);
+        var chrome = FakeBrowser("Kanal Test", ["Kanal Test"]);
+        var beta = FakeBrowser("Kanal Test Beta", ["Kanal Test"]);
+        store.ExtensionDidConnect("Vivaldi Test");
+        store.ExtensionDidConnect("Kanal Test Beta");
+        Assert.Equal(ExtensionStatus.Kind.Connected, ExtensionStatus.Of(store, vivaldi).kind);
+        Assert.Equal(ExtensionStatus.Kind.Connected, ExtensionStatus.Of(store, beta).kind);
+        Assert.Equal(ExtensionStatus.Kind.NotInstalled, ExtensionStatus.Of(store, chrome).kind);
+        // Windows keeps ports in network byte order: 47615 is 0xB9FF, stored as FF B9.
+        Assert.Equal(47615, PeerProcess.Port(0xFFB9));
+        Assert.Equal(47615, PeerProcess.Port(unchecked((int)0x1234FFB9)));
     }
 
     [Theory]

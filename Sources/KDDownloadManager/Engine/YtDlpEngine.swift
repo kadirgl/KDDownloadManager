@@ -394,7 +394,7 @@ final class YtDlpEngine: DownloadEngine {
             // Parçalı indirmede aria2c'ye --max-overall-download-limit olarak geçiyor.
             arguments += ["--limit-rate", String(limit)]
         }
-        return arguments + ["--", item.url]
+        return arguments + ["--", DownloadSource.ytDlpAddress(for: item.url, cookies: cookies)]
     }
 
     /// Parçalı indirme: YouTube gibi siteler her bağlantıyı ayrı yavaşlattığı için video, gömülü

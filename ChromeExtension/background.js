@@ -35,11 +35,49 @@ chrome.runtime.onStartup.addListener(startHeartbeat);
 // Uygulamanın Ayarlar ekranı eklentinin bağlı olduğunu bu sinyalden anlıyor.
 function startHeartbeat() {
   chrome.alarms.create(HELLO_ALARM, { periodInMinutes: 1 });
-  sayHello();
+  greet();
 }
 
 chrome.alarms.onAlarm.addListener((alarm) => {
-  if (alarm.name === HELLO_ALARM) sayHello();
+  if (alarm.name === HELLO_ALARM) greet();
+});
+
+// Mac uykudan uyanınca Chrome dakikalık zamanlayıcıyı bazen bir daha hiç çalıştırmıyor: kaydı duruyor ama zamanı
+// geçmişte kalıyor ve eklenti uygulamaya saatlerce "buradayım" demiyordu (uygulama eklentiyi bağlı değil sanıyor,
+// tarayıcı çerezini bekleyen YouTube indirmesi de takılı kalıyordu). Arka plan her uyandığında (sayfa istekleri,
+// sekme olayları) zamanlayıcı denetlenip gerekirse yeniden kurulur; tarayıcı kullanılırken sinyal de gönderilir.
+export const HELLO_STALE_MS = 90 * 1000;
+const ACTIVITY_HELLO_MS = 30 * 1000;
+
+export async function ensureHeartbeat(now = Date.now()) {
+  try {
+    const alarm = await chrome.alarms.get(HELLO_ALARM);
+    if (alarm && alarm.scheduledTime > now - HELLO_STALE_MS) return false;
+    await chrome.alarms.clear(HELLO_ALARM);
+    chrome.alarms.create(HELLO_ALARM, { periodInMinutes: 1 });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function greet() {
+  await chrome.storage.session.set({ lastHello: Date.now() }).catch(() => {});
+  await sayHello();
+}
+
+export async function helloOnActivity() {
+  const { lastHello = 0 } = await chrome.storage.session.get("lastHello").catch(() => ({}));
+  if (Date.now() - lastHello < ACTIVITY_HELLO_MS) return false;
+  await ensureHeartbeat();
+  await greet();
+  return true;
+}
+
+ensureHeartbeat().then((repaired) => { if (repaired) greet(); });
+chrome.tabs.onActivated?.addListener(() => { helloOnActivity(); });
+chrome.windows?.onFocusChanged?.addListener((windowId) => {
+  if (windowId !== chrome.windows.WINDOW_ID_NONE) helloOnActivity();
 });
 
 // Menüler sırayla kurulur: iki kurulum üst üste binerse (eklenti güncellenip kendini yeniden yüklerken
@@ -536,6 +574,7 @@ chrome.webRequest.onHeadersReceived.addListener(
 // Sayfa değişince (tek sayfalık uygulamalarda adres değişince de) eski sayfanın akışları silinir.
 chrome.tabs.onUpdated.addListener((tabId, change) => {
   if (change.url) forgetStreams(tabId);
+  if (change.status === "complete") helloOnActivity();
 });
 chrome.tabs.onRemoved.addListener((tabId) => forgetStreams(tabId));
 chrome.tabs.onReplaced.addListener((addedTabId, removedTabId) => {

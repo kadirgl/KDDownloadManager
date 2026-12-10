@@ -37,6 +37,21 @@ enum DownloadSource: Equatable {
         return .direct
     }
 
+    /// yt-dlp'ye verilecek adres. Girişsiz `vimeo.com/123` (ve gizli `vimeo.com/123/abc`) adreslerinde yt-dlp
+    /// "web client only works when logged-in" diyerek videoyu bulamıyor; aynı video oynatıcı adresinden
+    /// (player.vimeo.com) girişsiz iniyor. Vimeo'ya giriş yapılmışsa (çerezlerde "vimeo") adres değişmez.
+    static func ytDlpAddress(for link: String, cookies: [BrowserCookie]?) -> String {
+        guard let url = URL(string: link), let host = url.host?.lowercased(), host == "vimeo.com" || host == "www.vimeo.com",
+              cookies?.contains(where: { $0.name == "vimeo" }) != true else { return link }
+        let parts = url.path.split(separator: "/").map(String.init)
+        guard (1...2).contains(parts.count), parts[0].allSatisfy(\.isNumber), !parts[0].isEmpty else { return link }
+        if parts.count == 2 {
+            guard parts[1].allSatisfy({ $0.isLetter || $0.isNumber }) else { return link }
+            return "https://player.vimeo.com/video/\(parts[0])?h=\(parts[1])"
+        }
+        return "https://player.vimeo.com/video/\(parts[0])"
+    }
+
     /// yt-dlp'nin özel olarak tanıdığı siteler (YouTube vb.); diğer sitelerde yt-dlp'ye referrer ve
     /// tarayıcı kimliği de verilir.
     static func isKnownVideoSite(_ link: String) -> Bool {

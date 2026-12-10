@@ -155,6 +155,10 @@ final class DownloadStore {
         case notInstalled
     }
 
+    /// Adı bağlanan süreçten bulunan sinyaller (PeerApp): hangi tarayıcıdan geldiği kesin, aynı adı bildiren
+    /// sürümlerle (Chrome ve Chrome Beta) karışmıyor.
+    private(set) var extensionSeenVerified: [String: Date] = [:]
+
     /// Eklenti dakikada bir sinyal gönderiyor; biraz pay bırakarak "bağlı" sayılma süresi.
     static let extensionConnectedWindow: TimeInterval = 150
 
@@ -164,6 +168,9 @@ final class DownloadStore {
     /// önce profil ayarlarına (kaldırılınca hemen yansır) bakılır.
     func extensionStatus(for browser: BrowserExtension.Browser, now: Date = Date(),
                          browsers: [BrowserExtension.Browser]? = nil) -> ExtensionStatus {
+        if let verified = extensionSeenVerified[browser.name], now.timeIntervalSince(verified) < Self.extensionConnectedWindow {
+            return .connected
+        }
         let seen = lastSignal(from: browser)
         let recent = seen.map { now.timeIntervalSince($0) < Self.extensionConnectedWindow } ?? false
         let sharing = (browsers ?? BrowserExtension.installedBrowsers)
@@ -278,11 +285,22 @@ final class DownloadStore {
     private func notifyStatusChanges() {
         var current: [UUID: DownloadStatus] = [:]
         var finished = false
+        var pages: [DownloadItem] = []
+        var sharedFiles: [DownloadItem] = []
         for item in items {
             current[item.id] = item.status
             guard let previous = lastStatuses[item.id], previous != item.status else { continue }
             switch item.status {
             case .completed:
+                if Self.videoPageInsteadOfFile(item) != nil {
+                    // Dosya diye sayfa indi; yerine sayfadaki video indirilir (döngüden sonra, liste değişiyor).
+                    pages.append(item)
+                    continue
+                }
+                if sharesFile(item) {
+                    sharedFiles.append(item)
+                    continue
+                }
                 if let page = Self.webPageInsteadOfFile(item) {
                     // Sunucu dosya yerine giriş ya da hata sayfası verdi; "tamamlandı" görünmesin.
                     try? FileManager.default.removeItem(at: page)
@@ -304,6 +322,8 @@ final class DownloadStore {
             }
         }
         lastStatuses = current
+        pages.forEach(replaceWithVideo)
+        sharedFiles.forEach(downloadUnderNewName)
         // Son indirme de bitti (iptal edilmedi, hata yok): menü çubuğunda kısa bir onay işareti.
         if finished, !hasActive, !hasFailures { finishedAt = Date() }
     }
@@ -342,13 +362,71 @@ final class DownloadStore {
         let file = item.destination ?? item.folder.appendingPathComponent(item.fileName)
         let ext = file.pathExtension.lowercased()
         guard !ext.isEmpty, !["html", "htm", "xhtml", "php", "asp", "aspx", "jsp", "txt", "xml", "svg"].contains(ext),
-              let size = (try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? Int64,
+              isWebPage(file) else { return nil }
+        return file
+    }
+
+    /// Adresi bir sayfa olan indirme (adı uzantısız ya da php/aspx…, içi HTML): listede olmayan bir sitenin sayfası
+    /// birden çok linkle, "Birlikte aç"la ya da sürükleyerek eklenince dosya diye sayfanın HTML'i iniyordu (TED, haber
+    /// siteleri). Açıkça .html adlı dosyalara dokunulmaz.
+    static func videoPageInsteadOfFile(_ item: DownloadItem) -> URL? {
+        guard item.source == .direct, let scheme = URL(string: item.url)?.scheme?.lowercased(),
+              scheme == "http" || scheme == "https" else { return nil }
+        let file = item.destination ?? item.folder.appendingPathComponent(item.fileName)
+        let ext = file.pathExtension.lowercased()
+        guard ext.isEmpty || ["php", "asp", "aspx", "jsp", "cfm"].contains(ext), isWebPage(file) else { return nil }
+        return file
+    }
+
+    /// Aynı video başka bir adresle (youtu.be ve youtube.com, sayfa ve gömülü oynatıcı) yeniden eklendi: yt-dlp aynı adlı
+    /// dosyayı bulup indirmeden "tamamlandı" diyor, iki satır tek dosyayı gösteriyordu (birini dosyasıyla silmek
+    /// diğerininkini de götürüyordu).
+    private func sharesFile(_ item: DownloadItem) -> Bool {
+        guard item.source == .video, let destination = item.destination?.standardizedFileURL.path.lowercased() else { return false }
+        return items.contains { $0.id != item.id && $0.destination?.standardizedFileURL.path.lowercased() == destination }
+    }
+
+    /// Ayrı bir kopya olarak, "Başlık (1).mp4" adıyla yeniden indirilir (Link ekle'deki "Yine de indir" gibi).
+    private func downloadUnderNewName(_ item: DownloadItem) {
+        guard let destination = item.destination else { return }
+        let name = freshName(for: destination.lastPathComponent, in: destination.deletingLastPathComponent(), keepExtension: false)
+        item.preferredName = name
+        item.fileName = name + (destination.pathExtension.isEmpty ? "" : "." + destination.pathExtension)
+        item.destination = nil
+        item.downloadedBytes = 0
+        item.totalBytes = 0
+        item.completedAt = nil
+        engine.start(item)
+        save()
+    }
+
+    /// Küçük (2 MB'tan az) ve "<!doctype html" ya da "<html" ile başlayan dosya.
+    private static func isWebPage(_ file: URL) -> Bool {
+        guard let size = (try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? Int64,
               size > 0, size < 2_000_000,
-              let handle = try? FileHandle(forReadingFrom: file) else { return nil }
+              let handle = try? FileHandle(forReadingFrom: file) else { return false }
         defer { try? handle.close() }
         let head = String(decoding: (try? handle.read(upToCount: 512)) ?? Data(), as: UTF8.self)
             .trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return head.hasPrefix("<!doctype html") || head.hasPrefix("<html") ? file : nil
+        return head.hasPrefix("<!doctype html") || head.hasPrefix("<html")
+    }
+
+    /// Dosya diye inen sayfanın yerine sayfadaki video (yt-dlp), listede aynı yerde. Sayfada video yoksa video
+    /// indirmesi sebebiyle ("Bu sayfada indirilebilir video bulunamadı") başarısız olur.
+    private func replaceWithVideo(_ page: DownloadItem) {
+        guard let index = items.firstIndex(where: { $0.id == page.id }) else { return }
+        if let file = Self.videoPageInsteadOfFile(page) { try? FileManager.default.removeItem(at: file) }
+        engine.cancel(page)
+        let video = DownloadItem(url: page.url, folder: page.folder, forceVideo: true)
+        video.referrer = page.referrer
+        video.userAgent = page.userAgent
+        video.speedLimit = page.speedLimit
+        items[index] = video
+        if selection == page.id { selection = video.id }
+        lastStatuses[page.id] = nil
+        lastStatuses[video.id] = video.status
+        engine.start(video)
+        save()
     }
 
     var visibleItems: [DownloadItem] {
@@ -383,9 +461,14 @@ final class DownloadStore {
     /// Her satırdaki linki ayrı bir indirme olarak ekler; video linkleri `quality` kalitesinde iner.
     /// `speedLimit` indirme başına sınır; `startPaused` ise ("Hemen başlat" kapalı) duraklatılmış eklenir.
     /// `saveAs` tek link eklenirken kullanıcının verdiği ad (Link ekle'deki "Ad" alanı).
+    /// `videoPages`: Link ekle'nin denetiminde içinde video bulunan sayfa adresleri; yt-dlp ile video olarak iner.
     func add(links text: String, quality: VideoQuality = .auto, speedLimit: Int64? = nil, startPaused: Bool = false,
-             saveAs: String? = nil) {
-        var requests = Self.parseLinks(text).map { DownloadRequest(url: $0, quality: quality) }
+             saveAs: String? = nil, videoPages: Set<String> = []) {
+        var requests = Self.parseLinks(text).map { link in
+            var request = DownloadRequest(url: link, quality: quality)
+            if videoPages.contains(link) { request.video = true }
+            return request
+        }
         if requests.count == 1, let saveAs, !saveAs.isEmpty {
             requests[0].saveAs = saveAs
         }
@@ -669,8 +752,9 @@ final class DownloadStore {
         }
     }
 
-    /// Eklenti kendini bildirdi (açılışta ve dakikada bir).
-    func extensionDidConnect(_ browser: String) {
+    /// Eklenti kendini bildirdi (açılışta ve dakikada bir). `verified`: ad, bağlanan süreçten bulundu (PeerApp).
+    func extensionDidConnect(_ browser: String, verified: Bool = false) {
+        if verified { extensionSeenVerified[browser] = Date() }
         // Panel kapalıyken kurulum ekranı görünmediği için geçişi burada yap (açıkken ekran kendisi
         // kısa bir onay gösterip geçiyor).
         if route == .onboarding, !panelVisible {

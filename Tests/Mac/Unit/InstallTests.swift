@@ -35,6 +35,7 @@ struct InstallTests {
         defaults.synchronize()
         #expect(written(name)[SettingsKey.showSpeedInMenuBar] as? Bool == false)
         #expect(written(name)[SettingsKey.launchAtLoginPending] as? Bool == true)
+        #expect(written(name)[SettingsKey.welcomePending] as? Bool == true)
         for key in [SettingsKey.notifyOnAdd, SettingsKey.notifyOnFinish, SettingsKey.notifyOnFail] {
             #expect(written(name)[key] as? Bool == true)
         }

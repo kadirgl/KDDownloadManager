@@ -17,7 +17,18 @@ struct VideoFormats: Sendable {
     struct FetchError: LocalizedError {
         let message: String
         var timedOut = false
+        /// Mesaj yt-dlp'nin verdiği sebepten geliyor (giriş gerekli, DNS, gizli video…), genel "alınamadı" değil.
+        var specific = false
         var errorDescription: String? { message }
+    }
+
+    /// yt-dlp'nin hata çıktısındaki son "ERROR:" satırı, kullanıcının anlayacağı dille (ErrorText); yoksa nil.
+    static func failureReason(in standardError: String) -> String? {
+        guard let line = standardError.split(whereSeparator: \.isNewline).last(where: { $0.hasPrefix("ERROR:") }) else { return nil }
+        let message = line.dropFirst("ERROR:".count).trimmingCharacters(in: .whitespaces)
+        guard !message.isEmpty else { return nil }
+        let text = ErrorText.ytDlp(message, exitCode: 1)
+        return text.count > 220 ? String(text.prefix(219)) + "…" : text
     }
 
     /// Kalite listesi en fazla bu kadar beklenir; sonra yt-dlp durdurulur (eklenti 30 sn bekliyor).
@@ -58,6 +69,8 @@ struct VideoFormats: Sendable {
             try CookieVault.writeNetscapeFile(cookies, to: file)
             cookieArguments = ["--cookies", file.path]
         }
+        try? FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
+        let errorFile = work.appendingPathComponent("errors.txt")
         let data = try await Task.detached { () throws -> Data in
             let process = Process()
             process.executableURL = binary
@@ -65,11 +78,15 @@ struct VideoFormats: Sendable {
             // açılınca liste çok uzun sürebiliyordu.
             process.arguments = ["-J", "--no-playlist", "--playlist-items", "1", "--no-warnings",
                                  "--socket-timeout", "10", "--extractor-retries", "1"]
-                + listingArguments + cookieArguments + ["--", url]
+                + listingArguments + cookieArguments + ["--", DownloadSource.ytDlpAddress(for: url, cookies: cookies)]
             process.environment = Executables.environment
             let output = Pipe()
             process.standardOutput = output
-            process.standardError = FileHandle.nullDevice
+            // Hata çıktısı dosyaya: borudan okunmayınca dolup yt-dlp'yi bekletebilirdi.
+            FileManager.default.createFile(atPath: errorFile.path, contents: nil)
+            let errors = try FileHandle(forWritingTo: errorFile)
+            defer { try? errors.close() }
+            process.standardError = errors
             try process.run()
             let timer = DispatchWorkItem { if process.isRunning { process.terminate() } }
             DispatchQueue.global().asyncAfter(deadline: .now() + deadline, execute: timer)
@@ -80,6 +97,9 @@ struct VideoFormats: Sendable {
                 if process.terminationReason == .uncaughtSignal {
                     throw FetchError(message: String(localized: "Video bilgisi zamanında alınamadı"), timedOut: true)
                 }
+                // Sebep yt-dlp'nin çıktısında (giriş gerekli, DNS, gizli video…); genel mesaj yalnızca sebep yoksa.
+                let written = (try? String(contentsOf: errorFile, encoding: .utf8)) ?? ""
+                if let reason = failureReason(in: written) { throw FetchError(message: reason, specific: true) }
                 throw FetchError(message: String(localized: "Video bilgisi alınamadı"))
             }
             return data

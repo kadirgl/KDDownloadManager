@@ -875,6 +875,16 @@
         }
       }
     },
+    "Bu adres bir web sayfası ve içinde indirilecek bir video bulunamadı. Video giriş gerektiriyorsa sayfayı Chrome'da açıp eklentiyle indir.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This address is a web page with no video to download. If the video needs a sign-in, open the page in Chrome and download it with the extension."
+          }
+        }
+      }
+    },
     "Bu dosya zaten indirildi": {
       "localizations": {
         "en": {
@@ -1051,6 +1061,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "The app must be running for the Chrome extension to work."
+          }
+        }
+      }
+    },
+    "DNS sunucusu sitenin adresini vermedi; site tarayıcıda açılıyorsa başka bir DNS sunucusu (ör. 1.1.1.1) deneyin": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The DNS server didn't return the site's address; if the site opens in the browser, try another DNS server (e.g. 1.1.1.1)"
           }
         }
       }
@@ -3272,6 +3292,16 @@
         }
       }
     },
+    "Video bilgisi alınamadı: %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't get the video info: %@"
+          }
+        }
+      }
+    },
     "Video bilgisi zamanında alınamadı": {
       "localizations": {
         "en": {
@@ -3308,6 +3338,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "The video is not available in this country"
+          }
+        }
+      }
+    },
+    "Video giriş gerektiriyor; sayfayı Chrome'da açıp eklentiyle indirin": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The video needs a sign-in; open the page in Chrome and download it with the extension"
           }
         }
       }

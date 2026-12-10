@@ -8,13 +8,16 @@ enum LinkProbe {
         var size: Int64?
         /// Sunucu parça (Range) istemeyi destekliyor: parçalı iner, kaldığı yerden devam eder.
         var resumable: Bool
+        /// Adres dosya değil bir web sayfası (HTML) döndürüyor.
+        var isWebPage = false
     }
 
     enum Outcome: Sendable {
         case file(FileInfo)
         case video(VideoFormats)
         /// Video bilgisi alınamadı; indirme sırasında yeniden denenir (örn. YouTube çerez bekliyor).
-        case videoUnknown
+        /// Video bilgisi alınamadı; yt-dlp bir sebep verdiyse o (giriş gerekli, DNS…).
+        case videoUnknown(String?)
         /// Link açılamadı; indirmek anlamsız.
         case invalid(String)
         /// Sunucu bir şey söyledi ama indirme yine de denenebilir (403, 5xx).
@@ -27,11 +30,23 @@ enum LinkProbe {
         switch DownloadSource.detect(link) {
         case .video:
             let cookies = await MainActor.run { CookieVault.shared.cookies(for: link) }
-            guard let formats = try? await VideoFormats.fetch(link, cookies: cookies),
-                  !formats.options.isEmpty else { return .videoUnknown }
-            return .video(formats)
+            do {
+                let formats = try await VideoFormats.fetch(link, cookies: cookies)
+                return formats.options.isEmpty ? .videoUnknown(nil) : .video(formats)
+            } catch let error as VideoFormats.FetchError where error.specific {
+                return .videoUnknown(error.message)
+            } catch {
+                return .videoUnknown(nil)
+            }
         case .direct:
-            return await file(link)
+            let outcome = await file(link)
+            // Listede olmayan sitelerin sayfaları (TED, Reddit, Bilibili, haber siteleri…): dosya olarak indirilirse
+            // videonun yerine sayfanın HTML'i iniyordu. Sayfada yt-dlp'nin bulduğu video indirilir.
+            guard case .file(let info) = outcome, info.isWebPage else { return outcome }
+            if let formats = try? await VideoFormats.fetch(link), !formats.options.isEmpty {
+                return .video(formats)
+            }
+            return .invalid(String(localized: "Bu adres bir web sayfası ve içinde indirilecek bir video bulunamadı. Video giriş gerektiriyorsa sayfayı Chrome'da açıp eklentiyle indir."))
         case .torrent:
             return .file(FileInfo(name: nil, size: nil, resumable: true))
         }
@@ -90,7 +105,11 @@ enum LinkProbe {
         let resumable = response.statusCode == 206 || header("Accept-Ranges")?.lowercased() == "bytes"
         let name = header("Content-Disposition").flatMap(fileName(fromDisposition:))
             ?? response.url.map { $0.lastPathComponent.removingPercentEncoding ?? $0.lastPathComponent }
-        return .file(FileInfo(name: name.flatMap { $0.isEmpty || $0 == "/" ? nil : $0 }, size: size, resumable: resumable))
+        let type = header("Content-Type")?.lowercased() ?? ""
+        let attachment = header("Content-Disposition")?.lowercased().contains("attachment") == true
+        let isWebPage = !attachment && (type.hasPrefix("text/html") || type.hasPrefix("application/xhtml"))
+        return .file(FileInfo(name: name.flatMap { $0.isEmpty || $0 == "/" ? nil : $0 }, size: size, resumable: resumable,
+                              isWebPage: isWebPage))
     }
 
     /// Chrome'dan devralınacak bir indirme uygulamada da inebilir mi?

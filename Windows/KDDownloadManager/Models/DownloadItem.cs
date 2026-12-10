@@ -46,6 +46,22 @@ public static class DownloadSources
     public static bool IsKnownVideoSite(string link) => MatchesVideoHost(Host(link));
 
     /// <summary>
+    /// The address given to yt-dlp. Without a sign-in yt-dlp can't read <c>vimeo.com/123</c> (or unlisted
+    /// <c>vimeo.com/123/abc</c>: "web client only works when logged-in"); the same video downloads from the player
+    /// address (player.vimeo.com). Signed in to Vimeo (a "vimeo" cookie) the address is kept (macOS: ytDlpAddress).
+    /// </summary>
+    public static string YtDlpAddress(string link, IEnumerable<BrowserCookie>? cookies)
+    {
+        if (!Uri.TryCreate(link, UriKind.Absolute, out var uri) || uri.Host.ToLowerInvariant() is not ("vimeo.com" or "www.vimeo.com")
+            || cookies?.Any(c => c.Name == "vimeo") == true) return link;
+        var parts = uri.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length is < 1 or > 2 || !parts[0].All(char.IsAsciiDigit)) return link;
+        if (parts.Length == 2)
+            return parts[1].All(char.IsAsciiLetterOrDigit) ? $"https://player.vimeo.com/video/{parts[0]}?h={parts[1]}" : link;
+        return $"https://player.vimeo.com/video/{parts[0]}";
+    }
+
+    /// <summary>
     /// A file name from a stream playlist's address (HLS/DASH): ".../film-adi/master.txt" → "film adi". The playlist's own
     /// name if it means something ("konferans.m3u8" → "konferans"); for "master", "index", "sublist_2" and the like the
     /// nearest meaningful folder, else "site.com video". Null when the address isn't a playlist (a page): yt-dlp finds

@@ -31,7 +31,11 @@ struct AddLinkView: View {
     private var links: [String] { DownloadStore.parseLinks(text) }
     private var single: String? { links.count == 1 ? links[0] : nil }
     private var singleSource: DownloadSource? { single.map(DownloadSource.detect) }
-    private var hasVideoLinks: Bool { links.contains { DownloadSource.detect($0) == .video } }
+    /// Tek link bir sitenin sayfası ve denetimde içinde video bulundu: video olarak indirilir.
+    private var pageVideo: Bool {
+        if singleSource == .direct, case .done(.video) = probe { true } else { false }
+    }
+    private var hasVideoLinks: Bool { pageVideo || links.contains { DownloadSource.detect($0) == .video } }
     private var duplicate: DownloadItem? { single.flatMap(store.existingItem) }
     /// Yazılan metinden hiç link çıkmadı (örn. "https//site.com").
     private var textIsInvalid: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && links.isEmpty }
@@ -68,7 +72,7 @@ struct AddLinkView: View {
 
     /// Ad alanı: tek dosya linkinde ve daha önce indirilmiş her linkte.
     private var showsNameField: Bool {
-        duplicate != nil || singleSource == .direct
+        duplicate != nil || (singleSource == .direct && !pageVideo)
     }
 
     var body: some View {
@@ -381,7 +385,8 @@ struct AddLinkView: View {
 
     private func download() {
         let saveAs = showsNameField ? DownloadStore.sanitizedFileName(name) : nil
-        store.add(links: text, quality: quality, speedLimit: speedLimit, startPaused: !startNow, saveAs: saveAs)
+        store.add(links: text, quality: quality, speedLimit: speedLimit, startPaused: !startNow, saveAs: saveAs,
+                  videoPages: pageVideo ? Set(links) : [])
     }
 
     // MARK: - Denetim
@@ -412,7 +417,7 @@ struct AddLinkView: View {
         slow = false
         withAnimation(.snappy(duration: 0.25)) { probe = .done(outcome) }
         // Kullanıcı bu arada adı değiştirdiyse dokunma.
-        guard singleSource == .direct, name.isEmpty else { return }
+        guard singleSource == .direct, !pageVideo, name.isEmpty else { return }
         if case .file(let info) = outcome, let found = info.name {
             name = found
         } else {
@@ -558,7 +563,8 @@ private struct FoundCard: View {
     let onRetry: () -> Void
 
     var body: some View {
-        let source = DownloadSource.detect(link)
+        // Sayfasında video bulunan link (listede olmayan siteler) video olarak gösterilir.
+        let source: DownloadSource = if case .video = outcome { .video } else { DownloadSource.detect(link) }
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 12) {
                 CategoryIcon(category: category(source), size: 44)
@@ -601,9 +607,10 @@ private struct FoundCard: View {
                 .padding(.horizontal, 14)
                 .padding(.vertical, 8)
             }
-            if case .videoUnknown = outcome {
+            if case .videoUnknown(let reason) = outcome {
                 GlassDivider()
-                SettingsNote(String(localized: "Video bilgisi şimdi alınamadı; indirme sırasında yeniden denenecek."))
+                SettingsNote(reason.map { String(localized: "Video bilgisi alınamadı: \($0)") }
+                             ?? String(localized: "Video bilgisi şimdi alınamadı; indirme sırasında yeniden denenecek."))
                     .padding(.horizontal, 14)
                     .padding(.vertical, 9)
             }

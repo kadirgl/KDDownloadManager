@@ -12,13 +12,15 @@ namespace KDDownloadManager;
 /// </summary>
 public static class LinkProbe
 {
-    public sealed record FileInfo(string? Name, long? Size, bool Resumable);
+    /// <param name="IsWebPage">The address returns a web page (HTML), not a file.</param>
+    public sealed record FileInfo(string? Name, long? Size, bool Resumable, bool IsWebPage = false);
 
     public abstract record Outcome
     {
         public sealed record File(FileInfo Info) : Outcome;
         public sealed record Video(VideoFormats Formats) : Outcome;
-        public sealed record VideoUnknown : Outcome;
+        /// <param name="Reason">yt-dlp's reason when it gave one (sign-in needed, DNS…).</param>
+        public sealed record VideoUnknown(string? Reason = null) : Outcome;
         public sealed record Invalid(string Reason) : Outcome;
         public sealed record Warning(string Message) : Outcome;
     }
@@ -42,11 +44,23 @@ public static class LinkProbe
                     var formats = await VideoFormats.Fetch(link, CookieVault.Shared.CookiesFor(link));
                     return formats.Options.Count == 0 ? new Outcome.VideoUnknown() : new Outcome.Video(formats);
                 }
+                catch (VideoFormats.FetchException error) when (error.Specific) { return new Outcome.VideoUnknown(error.Message); }
                 catch { return new Outcome.VideoUnknown(); }
             case DownloadSource.Torrent:
                 return new Outcome.File(new FileInfo(null, null, true));
             default:
-                return await ProbeFile(link, token);
+                var outcome = await ProbeFile(link, token);
+                // Pages of sites not on the list (TED, Reddit, Bilibili, news sites…): downloaded as a file they gave
+                // the page's HTML instead of the video. The video yt-dlp finds in the page is downloaded.
+                if (outcome is not Outcome.File { Info.IsWebPage: true }) return outcome;
+                try
+                {
+                    var formats = await VideoFormats.Fetch(link);
+                    if (formats.Options.Count > 0) return new Outcome.Video(formats);
+                }
+                catch { }
+                token.ThrowIfCancellationRequested();
+                return new Outcome.Invalid(L.T("Bu adres bir web sayfası ve içinde indirilecek bir video bulunamadı. Video giriş gerektiriyorsa sayfayı Chrome'da açıp eklentiyle indir."));
         }
     }
 
@@ -92,7 +106,10 @@ public static class LinkProbe
             var resumable = code == 206 || response.Headers.AcceptRanges.Contains("bytes");
             var name = DispositionName(response)
                 ?? (response.RequestMessage?.RequestUri is { } final ? Uri.UnescapeDataString(Path.GetFileName(final.AbsolutePath)) : null);
-            return new Outcome.File(new FileInfo(string.IsNullOrEmpty(name) ? null : name, size, resumable));
+            var type = response.Content.Headers.ContentType?.MediaType?.ToLowerInvariant() ?? "";
+            var attachment = response.Content.Headers.ContentDisposition?.DispositionType?.Equals("attachment", StringComparison.OrdinalIgnoreCase) == true;
+            var isWebPage = !attachment && type is "text/html" or "application/xhtml+xml";
+            return new Outcome.File(new FileInfo(string.IsNullOrEmpty(name) ? null : name, size, resumable, isWebPage));
         }
     }
 

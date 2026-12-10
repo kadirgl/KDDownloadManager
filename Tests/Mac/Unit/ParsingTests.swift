@@ -150,9 +150,22 @@ struct ErrorTextTests {
          "Sunucu erişime izin vermedi (403); bağlantının süresi dolmuş olabilir"),
         ("ERROR: [generic] x: Unable to download webpage: <urlopen error [Errno 8] nodename nor servname provided>",
          "Siteye bağlanılamadı; internet bağlantınızı kontrol edin"),
+        ("ERROR: [vimeo] 1: Unable to download webpage: Failed to perform, curl: (6) Could not resolve host: vimeo.com (DNS server returned answer with no data).",
+         "DNS sunucusu sitenin adresini vermedi; site tarayıcıda açılıyorsa başka bir DNS sunucusu (ör. 1.1.1.1) deneyin"),
     ])
     func ytDlp(message: String, text: String) {
         #expect(ErrorText.ytDlp(message, exitCode: 1) == text)
+    }
+
+    @Test("Kalite listesi alınamayınca yt-dlp'nin sebebi gösterilir (genel 'alınamadı' yerine)")
+    func formatsFailureReason() {
+        let vimeo = "WARNING: [vimeo] eski sürüm\nERROR: [vimeo] 1253348279: The web client only works when logged-in. Use --cookies, --cookies-from-browser, --username and --password, --netrc-cmd, or --netrc (vimeo) to provide account credentials.\n"
+        #expect(VideoFormats.failureReason(in: vimeo) == "Video giriş gerektiriyor; sayfayı Chrome'da açıp eklentiyle indirin")
+        #expect(VideoFormats.failureReason(in: "ERROR: [youtube] abc: Private video. Sign in if you've been granted access") == "Video gizli; yalnızca sahibi izleyebilir")
+        #expect(VideoFormats.failureReason(in: "ERROR: [generic] Unsupported URL: https://example.com/") == "Bu sayfada indirilebilir video bulunamadı")
+        #expect(VideoFormats.failureReason(in: "WARNING: yalnızca uyarı\n") == nil)
+        #expect(VideoFormats.failureReason(in: "") == nil)
+        #expect(VideoFormats.failureReason(in: "ERROR: [site] 1: " + String(repeating: "x", count: 500))!.count == 220)
     }
 
     @Test("Alınamayan akış parçası (yt-dlp'nin [Errno 2] … -Frag hatası) tanınır ve anlaşılır gösterilir")

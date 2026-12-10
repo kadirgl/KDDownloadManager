@@ -337,7 +337,7 @@ public sealed partial class YtDlpEngine : IDownloadEngine
         }
         var limits = new[] { item.SpeedLimit, globalLimit }.Where(l => l != null).Select(l => l!.Value).ToList();
         if (limits.Count > 0) arguments.AddRange(["--limit-rate", limits.Min().ToString()]);
-        arguments.AddRange(["--", item.Url]);
+        arguments.AddRange(["--", DownloadSources.YtDlpAddress(item.Url, cookies)]);
         return arguments;
     }
 

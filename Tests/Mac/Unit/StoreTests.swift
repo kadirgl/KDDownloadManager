@@ -233,6 +233,57 @@ struct StoreTests {
         #expect(DownloadStore.webPageInsteadOfFile(item("bos.zip", "")) == nil)
     }
 
+    @Test("Çoklu linkle eklenen sayfa dosya diye inerse yerine sayfadaki video indirilir; .html dosyası dosya kalır")
+    func pageBecomesVideo() async throws {
+        let folder = TestEnvironment.scratch()
+        store.add(links: "https://haber.example/konusma\nhttps://haber.example/sayfa.html")
+        let page = try #require(store.items.first { $0.url.hasSuffix("/konusma") })
+        let html = try #require(store.items.first { $0.url.hasSuffix("/sayfa.html") })
+        try await Task.sleep(for: .milliseconds(50))
+        for (item, name) in [(page, "konusma"), (html, "sayfa.html")] {
+            let file = folder.appendingPathComponent(name)
+            FileManager.default.createFile(atPath: file.path, contents: Data("<!DOCTYPE html><html><video src=v.mp4>".utf8))
+            item.destination = file
+            item.status = .completed
+        }
+        try await Task.sleep(for: .milliseconds(150))
+        let video = try #require(store.items.first { $0.url == "https://haber.example/konusma" })
+        #expect(video.source == .video)
+        #expect(video.id != page.id)
+        #expect(store.items.count == 2)
+        #expect(!FileManager.default.fileExists(atPath: folder.appendingPathComponent("konusma").path))
+        #expect(engine.calls.contains(.cancel(page.id)))
+        #expect(engine.calls.contains(.start(video.id)))
+        #expect(store.items.contains { $0.id == html.id && $0.status == .completed })
+        #expect(FileManager.default.fileExists(atPath: folder.appendingPathComponent("sayfa.html").path))
+    }
+
+    @Test("Aynı video başka adresle yeniden eklenirse ayrı kopya olarak ('Klip (1)') yeniden indirilir")
+    func sameVideoTwice() async throws {
+        let folder = TestEnvironment.scratch()
+        let file = folder.appendingPathComponent("Klip.mp4")
+        FileManager.default.createFile(atPath: file.path, contents: Data("video".utf8))
+        store.add(links: "https://www.youtube.com/watch?v=abc\nhttps://youtu.be/abc")
+        let first = try #require(store.items.first { $0.url.contains("watch") })
+        let second = try #require(store.items.first { $0.url.contains("youtu.be") })
+        try await Task.sleep(for: .milliseconds(50))
+        first.fileName = "Klip.mp4"
+        first.destination = file
+        first.status = .completed
+        try await Task.sleep(for: .milliseconds(50))
+        // yt-dlp aynı adlı dosyayı bulup indirmeden bitirdi.
+        second.fileName = "Klip.mp4"
+        second.destination = file
+        second.status = .completed
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(first.status == .completed && first.destination == file)
+        #expect(second.preferredName == "Klip (1)")
+        #expect(second.fileName == "Klip (1).mp4")
+        #expect(second.destination == nil)
+        #expect(engine.calls.filter { $0 == .start(second.id) }.count == 2)
+        #expect(FileManager.default.fileExists(atPath: file.path))
+    }
+
     @Test("Kayıtlı liste açılışta yüklenir ve sıradakiler devam eder")
     func loadsArchive() {
         let archive = DownloadArchive(url: TestEnvironment.scratch().appendingPathComponent("downloads.json"))
@@ -285,6 +336,39 @@ struct StoreTests {
         let beta = try browser("Chrome Test Beta", signal: ["Chrome Test"])
         #expect(store.lastSignal(from: beta) != nil)
         #expect(store.extensionStatus(for: beta, browsers: [stable, beta]) == .notInstalled)
+    }
+
+    @Test("Adı bağlanan süreçten bulunan sinyal kesin: aynı adı bildiren sürümle (Chrome Beta) karışmaz")
+    func verifiedSignal() throws {
+        let stable = try browser("Kanal Test", signal: ["Kanal Test"])
+        let beta = try browser("Kanal Test Beta", signal: ["Kanal Test"])
+        store.extensionDidConnect("Kanal Test Beta", verified: true)
+        #expect(store.extensionStatus(for: beta, browsers: [stable, beta]) == .connected)
+        #expect(store.extensionStatus(for: stable, browsers: [stable, beta]) == .notInstalled)
+    }
+
+    @Test("Bağlanan sürecin tarayıcısı: listedekiler listedeki adla, listede olmayan Chromium tarayıcıları kendi adıyla")
+    func browserFromProcess() throws {
+        let root = TestEnvironment.scratch("peer-apps")
+        func app(_ name: String, id: String) throws -> String {
+            let contents = root.appendingPathComponent("\(name).app/Contents", isDirectory: true)
+            try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
+            let info: [String: Any] = ["CFBundleIdentifier": id, "CFBundleName": name, "CFBundlePackageType": "APPL"]
+            try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
+                .write(to: contents.appendingPathComponent("Info.plist"))
+            return root.appendingPathComponent("\(name).app").path
+        }
+        // Vivaldi kendini Chrome diye tanıtsa da isteği "Vivaldi Helper" gönderiyor.
+        let vivaldi = try app("Vivaldi", id: "com.vivaldi.Vivaldi")
+        #expect(BrowserExtension.browserName(processPath: vivaldi
+            + "/Contents/Frameworks/Vivaldi Framework.framework/Versions/1/Helpers/Vivaldi Helper.app/Contents/MacOS/Vivaldi Helper") == "Vivaldi")
+        let dia = try app("Dia", id: "test.dia")
+        #expect(BrowserExtension.browserName(processPath: dia
+            + "/Contents/Frameworks/Dia Framework.framework/Helpers/Dia Helper.app/Contents/MacOS/Dia Helper") == "Dia")
+        // Tarayıcı olmayanlar sayılmaz (Xcode'un test aracı, paket dışındaki programlar).
+        let tools = try app("Araç Test", id: "test.tools")
+        #expect(BrowserExtension.browserName(processPath: tools + "/Contents/Developer/usr/bin/xctest") == nil)
+        #expect(BrowserExtension.browserName(processPath: "/usr/bin/curl") == nil)
     }
 
     @Test("Listede olmayan bir tarayıcıdan sinyal geliyorsa 'eklenti kurulu değil' bandı çıkmaz")

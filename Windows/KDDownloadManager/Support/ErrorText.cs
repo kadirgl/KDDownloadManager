@@ -49,6 +49,13 @@ public static partial class ErrorText
             (["Video unavailable", "This video is unavailable", "has been removed", "no longer available"], L.T("Video kullanılamıyor ya da kaldırılmış")),
             (["Requested format is not available"], L.T("İstenen kalite bu videoda yok; Otomatik'i deneyin")),
             (["ffmpeg", "Postprocessing", "Conversion failed"], L.T("Video birleştirilemedi (ffmpeg)")),
+            // Vimeo "web client only works when logged-in", Instagram "login required", Reddit… The extension sends the
+            // browser's cookies, so downloading from Chrome works.
+            (["logged-in", "logged in", "login required", "account credentials", "authentication is required"],
+                L.T("Video giriş gerektiriyor; sayfayı Chrome'da açıp eklentiyle indirin")),
+            // The DNS server answered but without the address (curl/c-ares, used for sites yt-dlp fetches like a browser:
+            // Vimeo, Instagram, TikTok…). Some modems and VM networks do this while the browser works.
+            (["answer with no data"], L.T("DNS sunucusu sitenin adresini vermedi; site tarayıcıda açılıyorsa başka bir DNS sunucusu (ör. 1.1.1.1) deneyin")),
             (["Unable to download webpage", "Failed to resolve", "getaddrinfo failed", "Name or service not known",
               "Connection refused", "Network is unreachable", "No connection could be made"], L.T("Siteye bağlanılamadı; internet bağlantınızı kontrol edin")),
             (["timed out"], L.T("Bağlantı zaman aşımına uğradı")),

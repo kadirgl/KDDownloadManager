@@ -88,9 +88,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if DebugHarness.isActive { return }
         #endif
 
+        if UserDefaults.standard.bool(forKey: SettingsKey.welcomePending) {
+            UserDefaults.standard.removeObject(forKey: SettingsKey.welcomePending)
+            // Menü çubuğu ikonu yerine oturunca açılsın (panel ikonun altında konumlanıyor).
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { statusController.open() }
+        }
+
         let bridge = ExtensionBridge(
             onAdd: { [store] requests in store.add(requests) },
-            onHello: { [store] browser in store.extensionDidConnect(browser) }
+            onHello: { [store] browser, verified in store.extensionDidConnect(browser, verified: verified) }
         )
         bridge.start()
         self.bridge = bridge
