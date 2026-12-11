@@ -51,6 +51,9 @@ final class Aria2Daemon {
             "--dht-entry-point=dht.transmissionbt.com:6881",
             "--dht-file-path=\(AppFolders.support.appendingPathComponent("dht.dat").path)",
             "--dht-file-path6=\(AppFolders.support.appendingPathComponent("dht6.dat").path)",
+            // İlerleme kontrol dosyasına (.aria2) 10 sn'de bir yazılsın (varsayılan 60 sn). Uygulama ve aria2
+            // birlikte kapanınca (çökme, elektrik kesintisi) inmiş kısım kaybolup indirme baştan başlıyordu.
+            "--auto-save-interval=10",
             "--console-log-level=warn"
         ]
         process.standardOutput = FileHandle.nullDevice
