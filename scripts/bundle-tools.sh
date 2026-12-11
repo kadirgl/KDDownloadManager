@@ -1,12 +1,13 @@
 #!/bin/bash
 # Uygulamanın Homebrew olmadan çalışması için yardımcı programları dist/tools altına hazırlar:
-#   aria2c, ffmpeg, ffprobe, qjs → bu Mac'teki Homebrew kurulumundan, kütüphaneleriyle birlikte
-#                                  (sadece Apple Silicon; Homebrew'daki ikililer arm64)
+#   aria2c, ffmpeg, ffprobe, qjs → kaynaktan, uygulamanın en eski macOS'u için (scripts/build-tools.sh; arm64).
+#                                  Önceden Homebrew'dan kopyalanıyordu; o ikililer paketleyen Mac'in macOS
+#                                  sürümünü istiyordu (KDDM-M-004).
 #   yt-dlp                       → resmi GitHub sürümünün klasör hali; SHA-256 doğrulanır, dist/cache'te
 #                                  saklanır, arm64'e inceltilir
 # package-app.sh bunu kendisi çağırır; sonuç .app içinde Contents/Helpers'a kopyalanır.
 #
-# Gerekenler: brew install aria2 ffmpeg quickjs
+# Gerekenler: Xcode komut satırı araçları (Homebrew gerekmez).
 # yt-dlp sürümünü değiştirmek için: YTDLP_VERSION=2026.11.01 scripts/package-app.sh
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -14,16 +15,8 @@ cd "$(dirname "$0")/.."
 YTDLP_VERSION="${YTDLP_VERSION:-2026.12.06}"
 OUT=dist/tools
 CACHE="dist/cache/yt-dlp-$YTDLP_VERSION"
-BREW="$(brew --prefix 2>/dev/null || echo /opt/homebrew)"
-
-programs=()
-for tool in aria2c ffmpeg ffprobe qjs; do
-    if [[ ! -x "$BREW/bin/$tool" ]]; then
-        echo "✗ $tool bulunamadı. Kurmak için: brew install aria2 ffmpeg quickjs" >&2
-        exit 1
-    fi
-    programs+=("$BREW/bin/$tool")
-done
+BUILT="$(scripts/build-tools.sh)"
+programs=("$BUILT/aria2c" "$BUILT/ffmpeg" "$BUILT/ffprobe" "$BUILT/qjs")
 
 rm -rf "$OUT"
 mkdir -p "$OUT/bin"

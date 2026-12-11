@@ -11,11 +11,20 @@ extension YtDlpProcessSuites {
            .serialized, .timeLimit(.minutes(4)))
     @MainActor
     struct MergeCancelTests {
-        private static func makeFixture(in folder: URL) throws {
+        nonisolated private static let resolution = TestEnvironment.h264Encoder == "libx264" ? "1280x720" : "1920x1080"
+
+        /// Ana iş parçacığının dışında çalışır: ffmpeg'i beklerken (1080p, ~10 sn) ana aktörü tutsa, aynı anda koşan
+        /// testlerin ilerlemesi donar (tam koşuda hız sınırı ölçümü %52'ye düşüyordu).
+        nonisolated private static func makeFixture(in folder: URL) throws {
             let ffmpeg = try #require(Executables.find("ffmpeg"))
+            // Birleştirme iptale yetişmeden bitmesin diye ~200 MB'lık görüntü. VideoToolbox (uygulamanın ffmpeg'i libx264
+            // içermiyor) bu içerikte 720p'de ~100 MB'ta kalıyor; aynı sürede 1080p ~200 MB. Süreyi uzatmak (140 sn) tam
+            // koşuda yanındaki testleri yavaşlatıyordu (hız sınırı ölçümü %52).
+            let x264 = TestEnvironment.h264Encoder == "libx264"
             let jobs: [(input: [String], codec: [String], name: String, segment: String)] = [
-                (["-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=30"],
-                 ["-c:v", "libx264", "-preset", "ultrafast", "-b:v", "30M", "-g", "60"], "video", "v_%d.ts"),
+                (["-f", "lavfi", "-i", "testsrc2=size=\(Self.resolution):rate=30"],
+                 ["-c:v", TestEnvironment.h264Encoder] + (x264 ? ["-preset", "ultrafast", "-b:v", "30M"] : ["-b:v", "60M"])
+                    + ["-g", "60"], "video", "v_%d.ts"),
                 (["-f", "lavfi", "-i", "sine=frequency=440"], ["-c:a", "aac"], "audio", "a_%d.aac"),
             ]
             for job in jobs {
@@ -31,7 +40,7 @@ extension YtDlpProcessSuites {
             let master = """
             #EXTM3U
             #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="Ses",LANGUAGE="tr",DEFAULT=YES,AUTOSELECT=YES,URI="audio.m3u8"
-            #EXT-X-STREAM-INF:BANDWIDTH=30000000,RESOLUTION=1280x720,CODECS="avc1.64001f,mp4a.40.2",AUDIO="aud"
+            #EXT-X-STREAM-INF:BANDWIDTH=30000000,RESOLUTION=\(Self.resolution),CODECS="avc1.64001f,mp4a.40.2",AUDIO="aud"
             video.m3u8
 
             """
@@ -58,7 +67,7 @@ extension YtDlpProcessSuites {
         func cancelWhileMerging() async throws {
             TestEnvironment.prepare()
             let fixture = TestEnvironment.scratch()
-            try Self.makeFixture(in: fixture)
+            try await Task.detached { try Self.makeFixture(in: fixture) }.value
             let server = try await TestHTTPServer()
             defer { server.stop() }
             for name in try FileManager.default.contentsOfDirectory(atPath: fixture.path) {

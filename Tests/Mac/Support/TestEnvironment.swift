@@ -55,6 +55,24 @@ enum TestEnvironment {
 
     static func prepare() { _ = once }
 
+    /// Test videosu üretmek için H.264 kodlayıcı. Uygulamaya gömülen ffmpeg (scripts/build-tools.sh) videoyu yeniden
+    /// kodlamadığı için libx264 içermiyor; o zaman macOS'in kendi kodlayıcısı (VideoToolbox) kullanılır.
+    /// KD_TEST_H264=h264_videotoolbox ile Homebrew ffmpeg'inde de VideoToolbox yolu denenebilir.
+    static let h264Encoder: String = {
+        if let forced = ProcessInfo.processInfo.environment["KD_TEST_H264"], !forced.isEmpty { return forced }
+        guard let ffmpeg = Executables.find("ffmpeg") else { return "libx264" }
+        let process = Process()
+        let pipe = Pipe()
+        process.executableURL = ffmpeg
+        process.arguments = ["-hide_banner", "-encoders"]
+        process.standardOutput = pipe
+        process.standardError = FileHandle.nullDevice
+        guard (try? process.run()) != nil else { return "libx264" }
+        let output = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        process.waitUntilExit()
+        return output.contains(" libx264 ") ? "libx264" : "h264_videotoolbox"
+    }()
+
     /// Her teste ayrı, boş bir klasör.
     static func scratch(_ name: String = #function) -> URL {
         prepare()

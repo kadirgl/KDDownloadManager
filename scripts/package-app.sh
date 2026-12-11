@@ -175,7 +175,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 plutil -lint "$APP/Contents/Info.plist" >/dev/null
-# Gömülü araçlar Info.plist'teki en düşük macOS'tan yenisini istemesin (Homebrew şişeleri bu Mac'in sürümüne göre).
+# Gömülü araçlar Info.plist'teki en düşük macOS'tan yenisini istemesin (KDDM-M-004: paketleyen Mac'in sürümü sızmasın).
 scripts/check-min-os.sh "$APP" || fail "Gömülü araçlar desteklenen en eski macOS'ta çalışmaz (KDDM-M-004)"
 
 if [[ "$SIGN_IDENTITY" == "-" ]]; then
