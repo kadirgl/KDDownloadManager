@@ -321,6 +321,24 @@ public class StoreTests
         }
     }
 
+    /// <summary>A name taken from the address (a magnet's dn, a percent-encoded "/") cannot point outside the folder
+    /// either: "Delete with file" and the completion checks build the file's path from it.</summary>
+    [Theory]
+    [InlineData("magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=..%2F..%2F.zshrc")]
+    [InlineData("magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=..%5C..%5CAppData%5Ckacak")]
+    [InlineData("magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=..")]
+    [InlineData("https://a.example/indir/..%2F..%2F.zshrc")]
+    [InlineData("https://a.example/indir/..%5C..%5Ckacak.exe")]
+    [InlineData("https://a.example/indir/%2E%2E")]
+    public void TraversalFromAddress(string url)
+    {
+        var folder = TestEnvironment.Scratch();
+        var item = new DownloadItem(url, folder: folder);
+        Assert.True(item.FileName.IndexOfAny(['/', '\\', ':']) < 0 && !item.FileName.StartsWith('.') && item.FileName.Length > 0, item.FileName);
+        Assert.Equal(Path.GetFullPath(folder).TrimEnd(Path.DirectorySeparatorChar),
+                     Path.GetDirectoryName(Path.GetFullPath(Path.Combine(folder, item.FileName))));
+    }
+
     [Fact]
     public void CleanupNeverTouchesFolders()
     {

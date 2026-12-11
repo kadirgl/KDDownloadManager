@@ -204,7 +204,15 @@ final class DownloadItem: Identifiable {
         self.status = status
     }
 
+    /// Adresten çıkan ad temizlenir: magnet'in "dn=../../.zshrc"si ya da yüzde kodlu "/" klasörle birleşince klasörün
+    /// dışını gösteriyordu ("Dosyasıyla sil" ve tamamlanma denetimleri yolu buradan kuruyor).
     private static func suggestedName(for url: String, source: DownloadSource) -> String {
+        let name = DownloadStore.sanitizedFileName(rawName(for: url, source: source))
+        guard name.isEmpty else { return name }
+        return source == .torrent ? "Torrent" : String(localized: "İndirme")
+    }
+
+    private static func rawName(for url: String, source: DownloadSource) -> String {
         switch source {
         case .torrent:
             if let name = URLComponents(string: url)?.queryItems?.first(where: { $0.name == "dn" })?.value {

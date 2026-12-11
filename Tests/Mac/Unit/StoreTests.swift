@@ -156,6 +156,21 @@ struct StoreTests {
         }
     }
 
+    /// Adresten çıkarılan ad (magnet'in dn'i, yüzde kodlu "/") da klasör dışını gösteremez: ad yalnızca satırda kalmıyor,
+    /// "Dosyasıyla sil" ve tamamlanma denetimleri dosya yolunu buradan kuruyor.
+    @Test("Yol aşımı: adresten çıkan ad", arguments: [
+        "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=..%2F..%2F.zshrc",
+        "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=..",
+        "https://a.example/indir/..%2F..%2F.zshrc",
+        "https://a.example/indir/%2E%2E",
+    ])
+    func traversalFromAddress(url: String) {
+        let item = DownloadItem(url: url, folder: TestEnvironment.scratch())
+        let resolved = item.folder.appendingPathComponent(item.fileName).standardizedFileURL
+        #expect(resolved.deletingLastPathComponent() == item.folder.standardizedFileURL, "\(item.fileName)")
+        #expect(!item.fileName.contains("/") && !item.fileName.hasPrefix(".") && !item.fileName.isEmpty, "\(item.fileName)")
+    }
+
     @Test("Yarım dosya temizliği klasörü ya da klasör dışını silmez")
     func cleanupNeverTouchesFolders() throws {
         let folder = TestEnvironment.scratch()
