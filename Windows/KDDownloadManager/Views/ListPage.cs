@@ -328,6 +328,7 @@ public sealed class ListPage : UserControl
             };
             Ui.Paint(chip, selected ? Ui.Look.Accent : Ui.Look.Clear);
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(chip, L.F("%@, %lld dosya", category.Title(), count));
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetItemStatus(chip, selected ? L.T("Seçili") : "");
             var captured = category;
             chip.Click += (_, _) => store.Category = captured;
             rail.Children.Add(chip);
@@ -544,6 +545,10 @@ public sealed class ListPage : UserControl
             };
             Ui.Paint(button, selected ? Ui.Look.Accent : Ui.Look.Clear);
             ToolTipService.SetToolTip(button, tab == ListTab.Active ? L.T("Devam Eden (Ctrl+1)") : L.T("Tamamlanan (Ctrl+2)"));
+            // The content is icons and text in panels, which UI Automation does not turn into a name: Narrator read
+            // only "button" (QA phase 7, KDDM-W-012). Mac reads the title and count.
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, count > 0 ? L.F("%@, %lld dosya", tab.Title(), count) : tab.Title());
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetItemStatus(button, selected ? L.T("Seçili") : "");
             var captured = tab;
             button.Click += (_, _) => store.Tab = captured;
             tabs.Children.Add(button);
@@ -555,6 +560,7 @@ public sealed class ListPage : UserControl
         if (Settings.GlobalLimitEnabled)
             texts.Children.Add(Ui.Text(L.F("Sınır %lld MB/sn", (long)Settings.GlobalLimitMB), 10.5, FontWeights.Medium, Theme.SecondaryText));
         speedButton.Content = Ui.Row(8, texts, Ui.Icon("", 13, Settings.GlobalLimitEnabled ? Theme.AccentBrush() : Theme.SecondaryText));
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(speedButton, L.F("Toplam indirme hızı %@", ByteFormat.Speed(store.DisplaySpeed)));
         ToolTipService.SetToolTip(speedButton, Settings.GlobalLimitEnabled
             ? L.F("Toplam indirme hızı · sınır %lld MB/sn — değiştirmek için tıklayın", (long)Settings.GlobalLimitMB)
             : L.T("Toplam indirme hızı — hız sınırı koymak için tıklayın"));
