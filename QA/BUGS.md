@@ -446,7 +446,9 @@
 | Liste yazımı | `Data.write(.atomic)` | Geçici dosya + `File.Move` (atomik) |
 | İki kopya | Düzeltildi (KDDM-M-001) | `AppInstance` yönlendirmesi çalışıyor |
 | Birleştirme sırasında iptal | ffmpeg ve geçici dosya kalmıyor; dosya Çöp Sepeti'ne (KDDM-S-012) | Aynı (KDDM-W-005) |
-| Thread Sanitizer / Address Sanitizer | Aşağıda | — (.NET'te karşılığı yok) |
+| Thread Sanitizer (`swift test --sanitize=thread`, ortak sunucu açık) | 183 test geçti, 0 uyarı (düzeltmelerden sonra) | — (.NET'te karşılığı yok) |
+| Address Sanitizer (`--sanitize=address`) | 183 test geçti, 0 hata | — |
+| Tam koşu, iki platform aynı anda aynı sunucuyla | `scripts/test.sh`: Mac 184, Windows mantık 211, eklenti 83 — hepsi geçti | VM: 215/215 |
 
 **Yapılmayanlar:**
 - **Windows'u indirme sürerken yeniden başlatma (`shutdown /r`):** VM'i yeniden başlatır ve etkileşimli oturumda uygulama gerekir. Önce snapshot alınmalı; kullanıcı onayı bekliyor.
