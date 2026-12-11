@@ -31,6 +31,7 @@ public static class Program
             Task.Run(() => instance.RedirectActivationToAsync(activation).AsTask().Wait()).Wait(TimeSpan.FromSeconds(5));
             return 0;
         }
+        if (TakeDataLock(args)) return 0;
         instance.Activated += (_, activation) => App.Current?.OnRedirected(activation);
 
         Microsoft.UI.Xaml.Application.Start(parameters =>
@@ -44,6 +45,48 @@ public static class Program
     public static void ReleaseInstance()
     {
         try { instance?.UnregisterKey(); } catch { }
+        dataLock?.Dispose();
+        dataLock = null;
+    }
+
+    static InstanceLock? dataLock;
+
+    /// <summary>
+    /// A copy of the app from another folder already uses this data folder (KDDM-W-013): its launch is handed over by
+    /// starting that copy's .exe with the same arguments (AppInstance then redirects it as usual), and this copy exits.
+    /// Returns true when it handed over.
+    /// </summary>
+    static bool TakeDataLock(string[] args)
+    {
+        var me = Environment.ProcessPath ?? "";
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        while (true)
+        {
+            dataLock = InstanceLock.Acquire(AppFolders.Support, me, out var holder);
+            if (dataLock != null || holder == null) return false;
+            // The same .exe still holds it: the previous copy is exiting (restart, update). Wait for it.
+            if (string.Equals(Path.GetFullPath(holder), Path.GetFullPath(me), StringComparison.OrdinalIgnoreCase))
+            {
+                if (DateTime.UtcNow > deadline) return false;
+                Thread.Sleep(200);
+                continue;
+            }
+            if (!File.Exists(holder)) return false;
+            try
+            {
+                var start = new System.Diagnostics.ProcessStartInfo(holder) { UseShellExecute = false };
+                foreach (var arg in args) start.ArgumentList.Add(arg);
+                // This launch came from the user: let the running copy bring its panel to the front.
+                AllowSetForegroundWindow(-1 /* ASFW_ANY */);
+                System.Diagnostics.Process.Start(start)?.Dispose();
+                return true;
+            }
+            catch (Exception error)
+            {
+                App.Log("Hand-over to " + holder + " failed: " + error.Message);
+                return false;
+            }
+        }
     }
 
     /// <summary>Splits a command line like Windows does (quotes, backslashes).</summary>

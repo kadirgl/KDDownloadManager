@@ -277,6 +277,27 @@ public class FormatTests
         Assert.Equal(["a ** b"], AppUpdater.DisplayNotes("a ** b").Select(Show));
     }
 
+    /// <summary>QA phase 8, KDDM-W-013: a copy from another folder must find the running copy of the same data folder.</summary>
+    [WindowsFact]
+    public void InstanceLockNamesTheRunningCopy()
+    {
+        var folder = TestEnvironment.Scratch();
+        const string installed = @"C:\Programs\KD\KDDownloadManager.exe";
+        const string portable = @"C:\Users\me\Downloads\KD\KDDownloadManager.exe";
+        using (var first = InstanceLock.Acquire(folder, installed, out var none))
+        {
+            Assert.NotNull(first);
+            Assert.Null(none);
+            Assert.Null(InstanceLock.Acquire(folder, portable, out var holder));
+            Assert.Equal(installed, holder);
+        }
+        // Released (that copy quit): the next copy takes it and writes its own path.
+        using var second = InstanceLock.Acquire(folder, portable, out _);
+        Assert.NotNull(second);
+        Assert.Null(InstanceLock.Acquire(folder, installed, out var now));
+        Assert.Equal(portable, now);
+    }
+
     /// <summary>QA phase 8, KDDM-S-015: plain <c>dotnet test</c> runs left their temp root behind.</summary>
     [Fact]
     public void StaleRootsOfFinishedRunsAreRemoved()
