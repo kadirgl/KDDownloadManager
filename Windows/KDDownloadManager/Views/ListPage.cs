@@ -24,8 +24,12 @@ public sealed class ListPage : UserControl
     DownloadCategory? railCategory;
     readonly Border railCard;
     readonly Grid summary = new();
-    readonly StackPanel rows = new() { Spacing = 8 };
+    /// <summary>The download cards. Virtualized (QA phase 6): only the rows on screen (plus a small margin) exist; a
+    /// StackPanel built all of them, ~0.6 s and ~120 MB for 490 completed downloads.</summary>
+    readonly ItemsRepeater rows = new() { Layout = new StackLayout { Spacing = 8 } };
     readonly ScrollViewer scroll;
+    /// <summary>What the rows show, in order: the downloads, and the hint under the Completed list.</summary>
+    List<object> rowsSource = new();
     readonly Grid content = new();
     readonly Grid emptyHost = new();
     readonly StackPanel tabs = new() { Orientation = Orientation.Horizontal, Spacing = 2 };
@@ -82,6 +86,7 @@ public sealed class ListPage : UserControl
         rows.Margin = new Thickness(Theme.Margin, 2, Theme.Margin, 12);
         completedHint.HorizontalAlignment = HorizontalAlignment.Center;
         completedHint.Margin = new Thickness(0, 4, 0, 0);
+        rows.ItemTemplate = new RowFactory(this);
         scroll = new ScrollViewer { Content = rows, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         content.Children.Add(scroll);
         content.Children.Add(emptyHost);
@@ -194,7 +199,7 @@ public sealed class ListPage : UserControl
 #if DEBUG
         var timer = System.Diagnostics.Stopwatch.StartNew();
         try { RefreshAll(); }
-        finally { PerfLog.Add("refresh", timer.Elapsed.TotalMilliseconds, store.Items.Count, rows.Children.Count); }
+        finally { PerfLog.Add("refresh", timer.Elapsed.TotalMilliseconds, store.Items.Count, views.Count); }
     }
 
     void RefreshAll()
@@ -401,16 +406,35 @@ public sealed class ListPage : UserControl
             emptyHost.Children.Add(store.Tab == ListTab.Completed && store.SearchText.Trim().Length > 0 ? NoResults() : EmptyCategory());
         scroll.Visibility = visible.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
 
-        foreach (var gone in views.Keys.Where(id => !visible.Any(i => i.Id == id)).ToList()) views.Remove(gone);
-        var wanted = visible.Select(item => (UIElement)(views.TryGetValue(item.Id, out var view) ? view : views[item.Id] = new RowView(store, item))).ToList();
+        var wanted = visible.Select(item => (object)item).ToList();
         if (store.Tab == ListTab.Completed && wanted.Count > 0) wanted.Add(completedHint);
-        // Rebuilt only when the order changes: taking a row out of the tree closes its open menu.
-        if (!rows.Children.SequenceEqual(wanted))
+        // Reset only when the order changes: taking a row out of the tree closes its open menu.
+        if (!rowsSource.SequenceEqual(wanted))
         {
-            rows.Children.Clear();
-            foreach (var view in wanted) rows.Children.Add(view);
+            rowsSource = wanted;
+            rows.ItemsSource = rowsSource;
         }
         foreach (var (id, view) in views) view.Selected = store.Selection == id;
+    }
+
+    /// <summary>Makes a row when it comes on screen and drops it when it leaves (out of the tree, so it stops listening
+    /// to its download and can be collected).</summary>
+    sealed class RowFactory(ListPage page) : IElementFactory
+    {
+        public UIElement GetElement(ElementFactoryGetArgs args)
+        {
+            if (args.Data is not DownloadItem item) return page.completedHint;
+            if (!page.views.TryGetValue(item.Id, out var view))
+                page.views[item.Id] = view = new RowView(page.store, item);
+            view.Selected = page.store.Selection == item.Id;
+            return view;
+        }
+
+        public void RecycleElement(ElementFactoryRecycleArgs args)
+        {
+            if (args.Element is RowView view && page.views.GetValueOrDefault(view.Item.Id) == view) page.views.Remove(view.Item.Id);
+            (args.Parent as Panel)?.Children.Remove(args.Element);
+        }
     }
 
     UIElement EmptyList()
@@ -600,7 +624,8 @@ public sealed class ListPage : UserControl
                 var next = index < 0 ? (key == VirtualKey.Down ? 0 : visible.Count - 1) : Math.Clamp(index + (key == VirtualKey.Down ? 1 : -1), 0, visible.Count - 1);
                 store.Selection = visible[next].Id;
                 Refresh();
-                views.GetValueOrDefault(visible[next].Id)?.StartBringIntoView();
+                // The row may not exist yet (off screen): the list makes it, then scrolls to it.
+                rows.GetOrCreateElement(next).StartBringIntoView();
                 return true;
             }
             case VirtualKey.Space when selected != null && !selected.IsCompleted:
