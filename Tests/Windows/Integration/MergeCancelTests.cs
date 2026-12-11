@@ -67,18 +67,23 @@ public class MergeCancelTests(ITestOutputHelper output)
             if (item.Status.Kind == StatusKind.Processing) { sawProcessing = true; break; }
             await Task.Delay(20);
         }
+        // "Processing" comes when yt-dlp announces the merge; wait for ffmpeg to start.
+        await TestEnvironment.WaitUntil(() => FfmpegCount() > ffmpegBefore, 5);
         var atCancel = FfmpegCount() - ffmpegBefore;
         store.Cancel(item);
         var caches = Path.Combine(AppFolders.Caches, "yt-dlp");
         var own = Path.Combine(caches, item.Id.ToString().ToUpperInvariant());
         var cancelled = DateTime.UtcNow;
-        var cleaned = await TestEnvironment.WaitUntil(() => FfmpegCount() <= ffmpegBefore && Directory.GetFileSystemEntries(folder).Length == 0, 10);
+        // The download folder is shared with the other tests: only this download's files count.
+        string[] OwnFiles() => Directory.GetFiles(folder, "Birlesme Testi*");
+        var cleaned = await TestEnvironment.WaitUntil(() => FfmpegCount() <= ffmpegBefore && OwnFiles().Length == 0, 10);
         var tempGone = await TestEnvironment.WaitUntil(() => !Directory.Exists(own), 20);
         var tempSeconds = (DateTime.UtcNow - cancelled).TotalSeconds;
-        var left = Directory.GetFileSystemEntries(folder).Select(Path.GetFileName).ToList();
+        var left = OwnFiles().Select(Path.GetFileName).ToList();
         var temporary = Directory.Exists(own) ? Directory.GetFileSystemEntries(own).Select(Path.GetFileName).ToList() : [];
         output.WriteLine($"QA merge-cancel: processing={sawProcessing} ffmpegAtCancel={atCancel} left=[{string.Join(",", left)}] tempGone={tempGone} after {tempSeconds:0.0}s, in it=[{string.Join(",", temporary.Take(8))}] ({temporary.Count})");
         Assert.True(sawProcessing, $"merge not caught ({item.Status.Kind})");
+        Assert.True(atCancel > 0, "no merging ffmpeg when cancelled");
         Assert.True(cleaned, $"left after cancel: {string.Join(", ", left)}; ffmpeg running: {FfmpegCount() - ffmpegBefore}");
         Assert.True(tempGone, $"temporary folder left: {temporary.Count} entries");
         Assert.Empty(store.Items);

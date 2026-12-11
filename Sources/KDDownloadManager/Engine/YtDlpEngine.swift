@@ -22,6 +22,9 @@ final class YtDlpEngine: DownloadEngine {
         var usedCookies = false
         /// Parçalı indirme için aria2c'ye devredildi mi (başarısız olursa yerleşik indiriciyle denenir).
         var usedSegmented = false
+        /// yt-dlp'nin indirme klasörüne taşıdığı dosya (KDFILE). İptal birleştirmenin sonuna denk gelirse dosya
+        /// iptalden hemen önce taşınmış olabiliyor; iptal edilen indirmenin dosyası klasörde kalmasın.
+        var movedFile: URL?
 
         init(process: Process) {
             self.process = process
@@ -231,9 +234,10 @@ final class YtDlpEngine: DownloadEngine {
         }
         Task {
             for await line in output.lines {
-                // Durdurulan sürecin son satırları duraklatılmış durumu ezmesin.
-                if items[item.id] != nil, job.stopReason == nil {
-                    for part in Self.outputLines(line) { handle(part, for: item) }
+                for part in Self.outputLines(line) {
+                    if part.hasPrefix("KDFILE ") { job.movedFile = URL(fileURLWithPath: String(part.dropFirst(7))) }
+                    // Durdurulan sürecin son satırları duraklatılmış durumu ezmesin.
+                    if items[item.id] != nil, job.stopReason == nil { handle(part, for: item) }
                 }
             }
             var status: Int32 = -1
@@ -253,6 +257,10 @@ final class YtDlpEngine: DownloadEngine {
         switch job.stopReason {
         case .cancel:
             Self.removeTemporaryFolder(for: item.id)
+            // Birleştirme iptalden hemen önce bitip dosya taşınmışsa: Çöp Sepeti'ne (geri alınabilir).
+            if let file = job.movedFile, FileManager.default.fileExists(atPath: file.path) {
+                DownloadStore.moveToTrash(file)
+            }
         case .pause:
             break
         case .restart:

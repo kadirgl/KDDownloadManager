@@ -22,6 +22,9 @@ public sealed partial class YtDlpEngine : IDownloadEngine
         public StopReason? StopReason;
         public bool UsedCookies;
         public bool UsedSegmented;
+        /// <summary>The file yt-dlp moved into the download folder (KDFILE). A cancel landing at the end of the merge
+        /// can come right after the move; a cancelled download's file must not stay in the folder.</summary>
+        public string? MovedFile;
     }
 
     readonly HashSet<Guid> awaitingCookies = new();
@@ -188,8 +191,11 @@ public sealed partial class YtDlpEngine : IDownloadEngine
         });
         while (await process.StandardOutput.ReadLineAsync() is { } line)
         {
-            if (items.ContainsKey(item.Id) && job.StopReason == null)
-                foreach (var part in OutputLines(line)) Handle(part, item);
+            foreach (var part in OutputLines(line))
+            {
+                if (part.StartsWith("KDFILE ")) job.MovedFile = part["KDFILE ".Length..];
+                if (items.ContainsKey(item.Id) && job.StopReason == null) Handle(part, item);
+            }
         }
         await process.WaitForExitAsync();
         Finish(item, job, process.ExitCode, await lastError);
@@ -206,6 +212,8 @@ public sealed partial class YtDlpEngine : IDownloadEngine
             {
                 case StopReason.Cancel:
                     RemoveTemporaryFolder(item.Id);
+                    // The merge ended and the file was moved right before the cancel: to the Recycle Bin (undoable).
+                    if (job.MovedFile is { } moved && File.Exists(moved)) RecycleBin.Send(moved);
                     break;
                 case StopReason.Pause:
                     break;
