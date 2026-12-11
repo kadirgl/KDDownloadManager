@@ -17,6 +17,7 @@ Derleme hazırsa yaklaşık 15 saniye sürer. Bir test başarısız olursa çık
 | `scripts/release.sh` | Paketlemeden önce testlerin hepsi çalışır. Biri geçmezse, ya da .NET veya node yoksa, sürüm çıkmaz. |
 | `scripts/release-windows.sh` | Windows testleri geçmeden paketler GitHub'a yüklenmez. |
 | GitHub'a her push ve çekme isteği | `.github/workflows/tests.yml`: macos-latest'te Mac ve eklenti, windows-latest'te (gerçek x64) Windows mantık katmanı; ortak test sunucusu açık. |
+| `scripts/mac-ui-test.sh` | Elle: Mac arayüz testleri (XCUITest). Kurulu uygulamanın yanında ayrı kimlikli bir kopya açar, gerçek listeye dokunmaz. Sonuç `dist/test-results/mac-ui-*.xcresult`. |
 | `scripts/win-test.sh` | Elle: kaynakları Windows sanal makinesine kopyalar, ortak sunucuyu VMware ağında açar, bütün Windows testlerini ARM64'te koşar, sonuçları (TRX; `--coverage` ile kapsam) `dist/test-results/` altına getirir. |
 
 Kanca depoyla gelir ama her klonda bir kez açılmalı:
@@ -63,6 +64,9 @@ Tests/
 │   ├── Unit/                     Mac'tekilerin karşılığı + her metnin İngilizce çevirisi var mı
 │   └── Integration/              link denetimi, köprü, güncelleyici (Setup > zip, mimari, yalnızca Mac'e çıkan sürüm),
 │                                 gerçek aria2c.exe ve yt-dlp.exe ile HLS (yalnızca Windows'ta)
+├── MacUI/                        XCUITest · scripts/mac-ui-test.sh · arayüzden başlat, duraklat/devam, iptal
+│                                 (ayrı kimlikli Debug kopya: scripts/ui-test-app.sh)
+├── WindowsUI/                    FlaUI · scripts/win-test.sh --ui · aynı üç akış, VM'de ekranlı oturumda
 └── Extension/                    node --test
     ├── extension.test.mjs        manifest, paket dosyaları, dil dosyaları, video siteleri, akış yakalama
     ├── hls.test.mjs              HLS listesini içerikten tanıma (".txt"), ana liste + alt listeleri tek video yapma,

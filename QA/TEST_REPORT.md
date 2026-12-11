@@ -1,6 +1,6 @@
 # KD Download Manager — QA Test Raporu
 
-**Dal:** `test/qa-pass` (main'den 55 commit; 9 [mac], 17 [win], 29 [shared]). **Temel sürüm:** 1.10.10.
+**Dal:** `test/qa-pass` (main'den 61 commit; 10 [mac], 19 [win], 32 [shared]). **Temel sürüm:** 1.10.10.
 **Ortam:** Mac: macOS 27.2.1, Apple Silicon. Windows: VMware Fusion'da Windows 11 Pro 26300 ARM64 (Türkçe). x64:
 aynı VM'de emülasyonla; gerçek x64 donanım yok (bkz. GitHub Actions).
 **Ayrıntılar:** [BUGS.md](BUGS.md) (her hata: tekrar üretme, kök neden, düzeltme, test), [PARITY.md](PARITY.md)
@@ -9,7 +9,7 @@ aynı VM'de emülasyonla; gerçek x64 donanım yok (bkz. GitHub Actions).
 
 ## Özet
 
-- **32 hata kaydı:** P0 0 · P1 5 · P2 13 · P3 14. **29'u düzeltildi**, her birine regresyon testi ya da prob betiği
+- **33 hata kaydı:** P0 0 · P1 6 · P2 13 · P3 14. **30'u düzeltildi**, her birine regresyon testi ya da prob betiği
   eklendi. Açık kalan 3'ü karar ya da gözlem: KDDM-S-004 (P2), KDDM-S-009 (P3), KDDM-S-014 (P3).
 - **P1'ler (hepsi düzeltildi):**
   - KDDM-S-001: Yazılamayan indirme listesi kaydedildi sayılıyordu.
@@ -17,6 +17,8 @@ aynı VM'de emülasyonla; gerçek x64 donanım yok (bkz. GitHub Actions).
   - KDDM-S-008: İnen dosyalarda karantina / Mark of the Web yoktu.
   - KDDM-W-008: Windows panelinin her açılışı belleği şişiriyordu (10 açılışta 183 MB → 1,17 GB).
   - KDDM-M-004: Gömülü araçlar macOS 26/27 istiyordu; uygulama "macOS 14+" diyordu.
+  - KDDM-W-014: W-008 düzeltmesinin gerilemesi (yalnızca bu dalda): "Link ekle"den dönünce Windows listesi
+    yenilenmiyordu. UI otomasyonu buldu.
 - **Testler (bu dalın son hali):**
 
   | Paket | Başlangıç (Faz 1) | Şimdi |
@@ -25,6 +27,8 @@ aynı VM'de emülasyonla; gerçek x64 donanım yok (bkz. GitHub Actions).
   | Windows, VM ARM64 (`scripts/win-test.sh`, ortak sunucu açık) | 159/159 | **221/221** |
   | Windows mantık katmanı, Mac'te (`dotnet test`) | 145 + 10 atlanan | 190 + 27 atlanan (Windows'a özgü) |
   | Chrome eklentisi (`node --test`, başsız Chrome dahil) | 83 | **83/83** (eklenti kodu bu dalda değişmedi) |
+  | Mac arayüzü (XCUITest, `scripts/mac-ui-test.sh`) | yok | **3/3** (üç kez üst üste) |
+  | Windows arayüzü, VM ARM64 (FlaUI, `scripts/win-test.sh --ui`) | yok | **3/3** (üç kez üst üste) |
 
 ## Kod kapsamı (satır)
 
@@ -106,6 +110,10 @@ sütunundaki her aria2 indirmesi aslında emülasyonla çalışan aria2'yi de s�
 | Temiz sistemde kurulum, SmartScreen | ○ | ○ (snapshot'a dönüş onayı gerekiyor) | ○ |
 | macOS 14 / 15 / 26'da çalıştırma | ○ | — | — |
 | **Test altyapısı** | ✗→✓ S-015 (geçici klasörde 5,3 GB) | ✗→✓ S-015 (8,8 GB) | — |
+| **Arayüz otomasyonu (gerçek uygulama, ortak sunucu, SHA-256)** | | | |
+| Link ekle → İndir → tamamlanır, Tamamlanan'a geçer | ✓ | ✓ | ○ |
+| Satırdan duraklat → ilerleme ve istekler durur → devam → doğru dosya | ✓ | ✓ | ○ |
+| Satırdan sil → "Geri al" → satır kalkar, yarım dosya silinir, istek gitmez | ✓ | ✗→✓ W-014 | ○ |
 
 "○ (CI)": `.github/workflows/tests.yml` x64 runner'da bu testleri koşacak; iş akışı henüz push edilmediği için bir kez
 bile çalışmadı.
@@ -119,23 +127,38 @@ bile çalışmadı.
 | Otomatik test paketleri | `Tests/Mac` (`swift test`), `Tests/Windows` (`dotnet test`), `Tests/Extension` (`node --test`); hepsi `scripts/test.sh` | Var. Mac SwiftPM paketi olduğu için `xcodebuild test` değil `swift test` |
 | Ortak test sunucusu | `Tests/Server/kdtest_server.py`, `scenarios.json`; kullanım `Tests/README.md` › Ortak test sunucusu | Var |
 | Windows'u Mac'ten test etme | `scripts/win-test.sh [filtre] [--coverage]` | Var; VM'de 221/221, sonuçlar `dist/test-results/` altına TRX olarak geliyor. Kaynaklar git yerine `vm-sync.sh` ile kopyalanıyor (VM'de paylaşılan klasör ve "mac" remote'u yok; kaydedilmemiş değişiklikler de denenebiliyor) |
-| UI otomasyonu (XCUITest / FlaUI) | — | **Yapılmadı, karar gerekiyor** (aşağıda) |
+| UI otomasyonu | Mac: `Tests/MacUI` (XCUITest, `scripts/mac-ui-test.sh`). Windows: `Tests/WindowsUI` (FlaUI, `scripts/win-test.sh --ui`) | Var; üç akış iki platformda 3/3 (aşağıda) |
 | GitHub Actions | `.github/workflows/tests.yml`: macos-latest (Mac + eklenti), windows-latest x64 (mantık katmanı) | Yazıldı, YAML geçerli; **push edilmedi, hiç çalışmadı** |
 | Prob betikleri (Windows arayüzü, çökme, yeniden başlatma, sızıntı, performans) | `Tests/Server/win-*.ps1` | Var; VM'de zamanlanmış görevle |
 
-### UI otomasyonu neden yapılmadı
+### UI otomasyonu
 
-İkisi de mimariye ek ve dış bağımlılık ya da sistem izni istiyor:
+Üç kritik akış (indirme başlatma, duraklat/devam, iptal) iki platformda aynı şekilde, gerçek uygulamayla sınanıyor.
+Düğmeler dile bağlı olmayan erişilebilirlik kimlikleriyle bulunuyor: `AddLink`, `AddLinkUrl`, `AddLinkDownload`,
+`RowToggle`, `RowDelete`, `RowPercent` (Mac'te ayrıca `AddLinkPaste`, `Undo`). Dosyalar ortak test sunucusundan iniyor,
+içerik SHA-256 ile, "durdu mu" sorusu sunucunun istek kaydıyla denetleniyor.
 
-- **Mac, XCUITest:** Uygulama SwiftPM paketi; XCUITest için bir Xcode projesi ve UI test hedefi gerekiyor. Ayrıca test
-  çalıştırıcısına Erişilebilirlik / otomasyon izni (sistem ayarı) verilmeli. Uygulama menü çubuğu paneli olduğu için
-  akışlar simge tıklamasından başlıyor.
-- **Windows, FlaUI:** NuGet'ten FlaUI.Core ve FlaUI.UIA3 indirilmeli, ayrı bir test projesi gerekiyor. Testler
-  ekranlı oturumda (zamanlanmış görevle) koşmalı. Bağımlılıksız seçenek: aynı UIA'yı .NET'in `UIAutomationClient`'ı
-  ile kullanmak (`win-uia-names-probe.ps1` bunu yapıyor).
-- **Şimdiki karşılığı:** İndirme başlat / duraklat-devam / iptal akışları iki platformda da mantık katmanında
-  uçtan uca test ediliyor (gerçek aria2 ve yt-dlp ile). Arayüz Faz 7'de elle ve prob betikleriyle denendi. Ekranın
-  kendisi (düğmenin doğru komutu çağırması) otomatik sınanmıyor.
+- **Kurulu uygulamaya dokunulmuyor.** Her test uygulamanın boş bir kopyasını açıyor: kendi ayar klasörü, listesi,
+  indirme klasörü ve köprü portu (47697) var. Güncelleme denetimi test sunucusuna gidiyor. Kancalar yalnızca Debug
+  derlemede var.
+  - **Mac:** Kopya ayrı paket kimliğiyle çalışıyor (`….uitest`, `scripts/ui-test-app.sh`). Tek kopya denetimi kurulu
+    uygulamayı görmüyor, XCUITest yalnızca bu kopyayı açıp kapatıyor. Oturum açılış öğesi, bildirim izni, magnet/.torrent
+    kaydı yok.
+  - **Windows:** `C:\kd\uitest-app` altında Debug kopya. Kurulu 1.10.10 testler boyunca açık kaldı.
+- **Mac'te iki engel çıktı, ikisi de test altyapısında:**
+  - XCUITest'in `typeText`'i Türkçe-PC klavye düzeninde "i" harfini düşürüyor (`ui-cancel` → `u-cancel`). Link artık
+    yazılmıyor, "Yapıştır" ile giriliyor. Test kopyası kullanıcının panosu yerine ayrı adlı bir panoyu okuyor; sistem
+    klavye ayarına ve kullanıcının panosuna dokunulmadı.
+  - Test çalıştırıcısı korumalı alanda (sandbox), macOS uygulamanın onun kabına yazmasına izin vermiyor. Klasörleri betik
+    `dist/ui-test/run-*` altında açıp sonunda siliyor.
+- **Testler gerçekten yakalıyor mu?**
+  - Windows: iptal testi W-014'ü buldu. Düzeltmesiz başarısız, düzeltmeyle geçiyor.
+  - Mac: uygulama geçici olarak bozuldu (duraklat düğmesi hiçbir şey yapmıyor; sil yalnızca listeden kaldırıyor).
+    İki test başarısız oldu, başlatma testi geçti. Kod geri alındı.
+- **CI'da değil:** İkisi de ekranlı oturum ve gömülü araçlar istiyor (Mac'te kaynaktan derlenen araçlar, Windows'ta
+  VM'deki ekranlı oturum). Yerelde `scripts/mac-ui-test.sh` ve `scripts/win-test.sh --ui` ile koşuyor.
+- **Sınır:** Üç akış ekranın küçük bir bölümü. Ayarlar, video biçimi seçimi, torrent dosya seçimi, sürükle-bırak ve
+  eklentiden gelen indirme hâlâ elle ya da mantık katmanında sınanıyor.
 
 ## Sürüme hazır mı?
 
@@ -153,13 +176,14 @@ Bu dal 1.10.10'dan belirgin şekilde daha sağlam (P1: S-001, S-006, S-008, M-00
 **Kalan riskler:**
 - **S-004 (P2):** Duraklatılmışken sunucudaki dosya aynı boyutta değişirse karışık dosya "tamamlandı" sayılıyor. Seyrek;
   düzeltmesi her indirmeye bir istek ekliyor, karar gerekiyor.
-- **Arayüz kodu otomatik testsiz** (kapsam ~%0).
+- **Arayüz kodu büyük ölçüde otomatik testsiz:** Yalnızca üç akış XCUITest ile sınanıyor; satır kapsamı ölçülmedi.
 - Otomatik güncelleme Mac'te uçtan uca çalıştırılmadı.
 - Temiz kullanıcı hesabında ilk kurulum denenmedi.
 
 ### Windows: **Evet, koşullu**
 
-P1 bellek sızıntısı (W-008) dahil Windows'a özgü 13 hatanın hepsi düzeltildi. Güncelleme uçtan uca çalışıyor.
+P1 bellek sızıntısı (W-008) ve onun düzeltmesinden doğan gerileme (W-014) dahil Windows'a özgü 14 hatanın hepsi
+düzeltildi. Güncelleme uçtan uca çalışıyor.
 
 **Sürümden önce:**
 1. **CI'daki gerçek x64 koşusunun yeşil geçmesi:** x64 şimdiye kadar yalnızca emülasyonda denendi.
@@ -182,7 +206,6 @@ Bu dalda eklenti kodu değişmedi; 83/83 test geçiyor. Mağazadaki sürümle ay
 1. **KDDM-S-004:** Devamdan önce ETag / Last-Modified denetimi eklensin mi?
 2. **KDDM-S-014:** Hata metni yerine hata kodu saklansın mı? Liste biçimi değişir; önerim ertelemek.
 3. **KDDM-S-009:** Gözlem. aria2'nin sınırlayıcısı; gerçek bağlantıda ölçülmeli.
-4. **UI otomasyonu:** Seçenekler yukarıda.
-5. **Push ve CI'ın ilk koşusu:** Push sizin onayınızla.
-6. **Temizlik:** Bu iş için ayrılan yerler. `~/Downloads/KD-Canli-Test` (802 MB), VM snapshot'ları (~32 GB ve
+4. **Push ve CI'ın ilk koşusu:** Push sizin onayınızla.
+5. **Temizlik:** Bu iş için ayrılan yerler. `~/Downloads/KD-Canli-Test` (802 MB), VM snapshot'ları (~32 GB ve
    ~11 GB), `.build` (2,3 GB). Silmek sizin onayınızla.

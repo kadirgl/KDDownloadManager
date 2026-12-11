@@ -40,6 +40,7 @@
 | KDDM-W-008 | **P1** | Performans / sızıntı | Panelin her açılışı liste sayfasını ve satırlarını bellekte bırakıyor; 490 indirmeyle 10 açılışta 183 MB → 1,17 GB | Windows (1.10.x'te var) | Düzeltildi, doğrulandı (Faz 6) |
 | KDDM-M-004 | **P1** | Dağıtım | Gömülü aria2c macOS 26, ffmpeg/ffprobe/qjs macOS 27 istiyor; uygulama ve site "macOS 14+" diyor. Eski macOS'ta indirme yapılamaz | Mac (1.10.1–1.10.10) | Düzeltildi: araçlar kaynaktan 14.0 için derleniyor |
 | KDDM-W-013 | P2 | Eşzamanlılık / veri | Başka klasördeki kopya (taşınabilir zip, x64 paket) kurulu uygulamanın yanında aynı listeyle çalışıyor | Windows | Düzeltildi, doğrulandı (Faz 8) |
+| KDDM-W-014 | **P1** | UI / durum | KDDM-W-008 düzeltmesinin gerilemesi: "Link ekle"den dönünce liste yenilenmiyor; silinen satır kalıyor, "Geri al" çıkmıyor, yeni indirmeler görünmüyor | Windows (yalnızca bu dal) | Düzeltildi, doğrulandı (UI otomasyonu) |
 | KDDM-S-015 | P3 | Test altyapısı | Doğrudan `swift test` / `dotnet test` geçici klasörde kök bırakıyor: 1 günde Mac 5,3 GB, VM 8,8 GB | Mac + Windows (testler) | Düzeltildi, doğrulandı (Faz 8) |
 | KDDM-S-013 | P2 | Arama / Türkçe | Türkçe sistemde aramada I/ı/İ eşleşmiyor: "install" "INSTALL.TXT"yi, "istanbul" "ISTANBUL"u bulmuyor | Mac + Windows | Düzeltildi, doğrulandı (Faz 7) |
 | KDDM-W-012 | P2 | Erişilebilirlik | Narrator alt sekmeleri (Devam Eden / Tamamlanan) ve hız düğmesini yalnızca "düğme" diye okuyor | Windows | Düzeltildi, doğrulandı (Faz 7) |
@@ -49,7 +50,7 @@
 | KDDM-S-014 | P3 | Dil | Dil değişince listedeki eski hata mesajları eski dilde kalıyor (metin olarak kaydediliyor) | Mac + Windows | Açık (gözlem) |
 | KDDM-S-009 | P3 | Hız sınırı | İndirmeye özel hız sınırı hedefin %6–14 altında kalıyor (hedef ±%10) | Mac + Windows | Açık (gözlem, aria2) |
 
-**Dağılım:** P0: 0 · P1: 5 · P2: 13 · P3: 14. Açık: 3 (KDDM-S-004, KDDM-S-009, KDDM-S-014).
+**Dağılım:** P0: 0 · P1: 6 · P2: 13 · P3: 14. Açık: 3 (KDDM-S-004, KDDM-S-009, KDDM-S-014).
 
 ---
 
@@ -607,6 +608,27 @@
 - **Düzeltme:** İlk kopya veri klasöründe `instance.lock`'u açık tutuyor ve içine kendi yolunu yazıyor. Sonraki kopya açamazsa çalışan kopyanın .exe'sini aynı argümanlarla başlatıyor (AppInstance yönlendiriyor) ve kapanıyor. Aynı .exe kilidi tutuyorsa (yeniden başlatma, güncelleme) 5 sn bekleniyor. Kendi veri klasörü olan test kopyaları bağımsız kalıyor.
 - **Regresyon testi:** `LogicTests.InstanceLockNamesTheRunningCopy` ve `Tests/Server/win-two-folders-probe.ps1`. Düzeltmeden önce: 2 kopya, **FAIL**. Düzeltme: 1 kopya, ikincinin magnet linki ilkinin listesinde, **PASS**.
 - **Mac:** KDDM-M-001 ile düzeltilmişti (paket kimliğiyle; konumdan bağımsız).
+
+## KDDM-W-014: "Link ekle"den dönünce liste yenilenmiyor (gerileme)
+
+- **Platform:** Windows, yalnızca bu dal (1.10.10'da yok). **Önem:** P1: liste panel yeniden açılana kadar donuyor.
+- **Nasıl bulundu:** FlaUI iptal testi (`Tests/WindowsUI`, `CancelFromRow`). "İndirmeyi sil"den sonra satır ekranda
+  kaldı. Kayıtlı liste `[]` idi; yarım dosya 5 sn sonra silindi. Yani silme çalışmıştı, ekran yenilenmemişti.
+- **Belirtiler (Link ekle ekranından bir kez dönüldükten sonra):**
+  - Silinen satır görünmeye devam ediyor, "Geri al" çıkmıyor.
+  - Biten indirme Tamamlanan'a geçmiyor; kategori ve özet sayıları eski kalıyor.
+  - Eklentiden gelen yeni indirme listede görünmüyor.
+  - Panel kapatılıp açılınca düzeliyor.
+  - Yalnızca satırın kendi alanları (durum, yüzde) ve alt bar güncelleniyor.
+- **Kök neden:** KDDM-W-008 düzeltmesinden beri liste sayfası yeniden kullanılıyor (`PanelWindow`: `list ??= new ListPage`).
+  Sayfa ekrandan kalkarken (`Unloaded`) 60 ms'lik yenileme zamanlayıcısı durduruluyor. Bekleyen yenileme varsa
+  `refreshPending` true kalıyor ve sonraki her `ScheduleRefresh` erken dönüyordu (`ListPage.cs`, `Unloaded`). Eskiden
+  her açılışta yeni sayfa kurulduğu için bayrak sıfırdan başlıyordu.
+- **Düzeltme:** `Unloaded` bayrağı sıfırlıyor; `Loaded` zaten tam yenileme yapıyor.
+- **Regresyon testi:** `FlowTests.CancelFromRow` (VM'de düzeltmesiz başarısız, düzeltmeyle geçiyor). `StartDownloadFromAddLink`
+  biten indirmenin Tamamlanan sekmesinde göründüğünü de denetliyor.
+- **Mac:** Hayır. SwiftUI liste mağazayı doğrudan izliyor, sayfa yeniden kullanımı ve yenileme bayrağı yok; Mac iptal
+  testi (`Tests/MacUI`) aynı akışı sınıyor.
 
 ## KDDM-S-015: Testler geçici klasörde kök bırakıyordu
 
