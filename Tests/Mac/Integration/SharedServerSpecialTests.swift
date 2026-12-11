@@ -1,0 +1,169 @@
+import Foundation
+import Testing
+@testable import KDDownloadManager
+
+/// QA Faz 3: tabloya sığmayan, adım adım yürüyen senaryolar (ortak test sunucusu + gerçek aria2).
+/// Windows'taki karşılıkları SharedServerSpecialTests.cs'te; ikisi de aynı sunucu adreslerini kullanır.
+@Suite("Ortak test sunucusu: özel senaryolar (QA Faz 3)",
+       .enabled(if: SharedServer.base != nil, "KD_TEST_SERVER yok"),
+       .enabled(if: Executables.find("aria2c") != nil, "aria2c bulunamadı"),
+       .timeLimit(.minutes(6)))
+@MainActor
+struct SharedServerSpecialTests {
+    let store: DownloadStore
+    let folder: URL
+
+    init() {
+        TestEnvironment.prepare()
+        store = DownloadStore(engine: Aria2Engine())
+        folder = SettingsKey.downloadFolderURL
+    }
+
+    private func unique(_ name: String) -> String {
+        let url = URL(fileURLWithPath: name)
+        return url.deletingPathExtension().lastPathComponent + "-" + UUID().uuidString.prefix(6) + "." + url.pathExtension
+    }
+
+    private func finished(_ item: DownloadItem, within seconds: Double) async -> Bool {
+        await TestEnvironment.wait(timeout: seconds, poll: 0.2) { item.status == .completed || item.isFailed }
+    }
+
+    /// Duraklatılmışken sunucudaki dosya değişti (yeni ETag). Devam edince ya yeni dosya baştan, bütün olarak
+    /// iner ya da hata verir; eski ve yeni dosyanın karışımı "tamamlandı" sayılmamalı (sessiz bozulma).
+    @Test("Devam ederken sunucudaki dosya değişti: karışık dosya tamamlandı sayılmaz")
+    func contentChangedWhilePaused() async throws {
+        let name = unique("kd-change.bin")
+        let size = 16_000_000
+        store.add(links: SharedServer.resolve("{http}/changing/\(name)?size=\(size)&rate=300000"))
+        let item = try #require(store.items.first)
+        #expect(await TestEnvironment.wait(timeout: 30) { item.downloadedBytes > Int64(size / 4) })
+        store.togglePause(item)
+        #expect(await TestEnvironment.wait(timeout: 10) { item.status == .paused })
+        _ = try await SharedServer.json("/_flip/\(name)")
+        store.togglePause(item)
+        #expect(await finished(item, within: 120))
+
+        let file = folder.appendingPathComponent(name)
+        let fileHash = try? SharedServer.hash(of: file)
+        let newHash = try await SharedServer.expectedHash(size: size, seed: "1.1")
+        let oldHash = try await SharedServer.expectedHash(size: size, seed: "1.0")
+        let outcome = item.status == .completed
+            ? (fileHash == newHash ? "new" : fileHash == oldHash ? "old" : "mixed") : "failed"
+        SharedServer.record(["id": "content-changed-while-paused", "status": "\(item.status)", "outcome": outcome])
+        // Açık hata (QA BUGS.md, KDDM-S-004): aria2 devam ederken ETag/Last-Modified denetlemiyor.
+        withKnownIssue("Devamda sunucudaki dosyanın değiştiği anlaşılmıyor", isIntermittent: true) {
+            #expect(outcome != "mixed", "Eski ve yeni içerik karıştı ama indirme tamamlandı sayıldı")
+        }
+        store.cancel(item)
+    }
+
+    /// Sunucu başlıkları ve 64 KiB'ı gönderip susuyor. İndirme sonsuza dek "iniyor · 0 B/sn" kalmamalı.
+    @Test("Takılan sunucu: indirme sonsuza kadar 'iniyor' kalmaz")
+    func stalledServer() async throws {
+        let name = unique("kd-stall.bin")
+        store.add(links: SharedServer.resolve("{http}/stall/\(name)?size=5000000"))
+        let item = try #require(store.items.first)
+        #expect(await TestEnvironment.wait(timeout: 15) { item.downloadedBytes > 0 })
+        let started = Date()
+        let noticed = await TestEnvironment.wait(timeout: 150, poll: 0.5) { item.status != .downloading }
+        SharedServer.record(["id": "stalled-server", "status": "\(item.status)",
+                             "secondsUntilNoticed": Int(Date().timeIntervalSince(started))])
+        #expect(noticed)
+        #expect(item.status != .completed)
+        store.cancel(item)
+    }
+
+    /// 10 GiB: boyut doğru görünür, iptal yarım dosyayı siler. Diskte kapladığı yer kaydedilir: APFS'te aria2'nin
+    /// yarım dosyası birkaç saniyede ~4 GB yer tutuyor (seyrek değil; aria2/APFS davranışı, raporda gözlem).
+    @Test("10 GiB dosya: boyut doğru, iptal temizliyor")
+    func hugeFile() async throws {
+        let name = unique("kd-huge.bin")
+        store.add(links: SharedServer.resolve("{http}/huge/\(name)?rate=1000000"))
+        let item = try #require(store.items.first)
+        #expect(await TestEnvironment.wait(timeout: 30) { item.totalBytes == 10 * 1_073_741_824 && item.downloadedBytes > 5_000_000 })
+        let file = folder.appendingPathComponent(name)
+        let allocated = try file.resourceValues(forKeys: [.totalFileAllocatedSizeKey]).totalFileAllocatedSize ?? 0
+        SharedServer.record(["id": "huge-file", "total": item.totalBytes, "allocatedOnDisk": allocated])
+        #expect(allocated <= Int(item.totalBytes))
+        store.cancel(item)
+        #expect(await TestEnvironment.wait(timeout: 10) {
+            !FileManager.default.fileExists(atPath: file.path)
+                && !FileManager.default.fileExists(atPath: file.path + ".aria2")
+        })
+    }
+
+    /// İndirmeye özel 1 MiB/sn sınırı. Hedef ±%10; aria2 kararlı durumda sınırın ~%6-10 altında kalıyor
+    /// (Mac'te 3 ölçüm: -10,0 / -10,3 / -10,4). Sınırın yok sayılması gibi gerçek bir bozulmayı yakalamak için
+    /// test ±%15'te durur; ölçülen değer rapora yazılır.
+    @Test("Hız sınırı uygulanıyor (hedef ±%10, test ±%15)")
+    func speedLimitAccuracy() async throws {
+        let name = unique("kd-limit.bin")
+        let limit: Int64 = 1_048_576
+        store.add(links: SharedServer.resolve("{http}/file/\(name)?size=80000000"), speedLimit: limit)
+        let item = try #require(store.items.first)
+        #expect(await TestEnvironment.wait(timeout: 15) { item.downloadedBytes > 0 })
+        // İlerleme yarım saniyede bir okunuyor; ölçüm penceresi uzun tutulur ki örnekleme hatası %3'ün altında kalsın.
+        try await Task.sleep(for: .seconds(5))
+        let (startBytes, startTime) = (item.downloadedBytes, Date())
+        try await Task.sleep(for: .seconds(20))
+        let rate = Double(item.downloadedBytes - startBytes) / Date().timeIntervalSince(startTime)
+        SharedServer.record(["id": "speed-limit", "limit": limit, "measured": Int(rate)])
+        #expect(abs(rate - Double(limit)) / Double(limit) <= 0.15, "Ölçülen \(Int(rate)) B/sn, sınır \(limit)")
+        store.cancel(item)
+    }
+
+    /// Klasörde aynı adlı dosya var: eskisi bozulmaz, yenisi başka adla iner.
+    @Test("Aynı adlı dosya varsa eskisinin üzerine yazılmaz")
+    func nameConflict() async throws {
+        let name = unique("kd-conflict.bin")
+        let old = folder.appendingPathComponent(name)
+        try Data("eski dosya".utf8).write(to: old)
+        store.add(links: SharedServer.resolve("{http}/file/\(name)?seed=21"))
+        let item = try #require(store.items.first)
+        #expect(await finished(item, within: 60))
+        #expect(item.status == .completed)
+        #expect(try Data(contentsOf: old) == Data("eski dosya".utf8))
+        let destination = try #require(item.destination)
+        SharedServer.record(["id": "name-conflict", "status": "\(item.status)", "file": destination.lastPathComponent])
+        #expect(destination.lastPathComponent != name)
+        let expected = try await SharedServer.expectedHash(size: 3_000_000, seed: "21")
+        #expect(try SharedServer.hash(of: destination) == expected)
+        store.cancel(item)
+    }
+
+    /// İndirme sürerken kullanıcı yarım dosyayı sildi. Dosya diskte yokken "tamamlandı" denmemeli.
+    @Test("Yarım dosya silinirse 'tamamlandı' diye yok bir dosya gösterilmez")
+    func partialFileDeleted() async throws {
+        let name = unique("kd-deleted.bin")
+        store.add(links: SharedServer.resolve("{http}/file/\(name)?size=8000000&rate=400000"))
+        let item = try #require(store.items.first)
+        #expect(await TestEnvironment.wait(timeout: 20) { item.downloadedBytes > 1_000_000 })
+        let file = folder.appendingPathComponent(name)
+        try FileManager.default.removeItem(at: file)
+        _ = await finished(item, within: 90)
+        let exists = item.destination.map { FileManager.default.fileExists(atPath: $0.path) } ?? false
+        SharedServer.record(["id": "partial-deleted", "status": "\(item.status)", "fileExists": exists])
+        #expect(item.status != .completed || exists, "Tamamlandı deniyor ama dosya yok")
+        store.cancel(item)
+    }
+
+    /// "Farklı kaydet" ile seçilen klasör yazılamıyor. Mac seçimi yok sayıp indirme klasörüne kaydediyor
+    /// (DownloadStore.browserSaveLocation); Windows anlaşılır bir hatayla düşüyor (PARITY.md). Dosya kaybolmamalı.
+    @Test("Yazılamayan klasör: dosya kaybolmaz (indirme klasörüne iner)")
+    func unwritableFolder() async throws {
+        let locked = TestEnvironment.scratch()
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: locked.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: locked.path) }
+        var request = DownloadRequest(url: SharedServer.resolve("{http}/file/kd-locked.bin"), filename: "kd-locked.bin")
+        request.savePath = locked.appendingPathComponent("kd-locked.bin").path
+        store.add([request])
+        let item = try #require(store.items.first)
+        #expect(await finished(item, within: 60))
+        SharedServer.record(["id": "unwritable-folder", "status": "\(item.status)",
+                             "destination": item.destination?.path ?? ""])
+        #expect(item.status == .completed)
+        #expect(item.destination?.deletingLastPathComponent().standardizedFileURL == folder.standardizedFileURL)
+        #expect(item.destination.map { FileManager.default.fileExists(atPath: $0.path) } == true)
+        store.cancel(item)
+    }
+}

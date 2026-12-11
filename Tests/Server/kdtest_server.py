@@ -14,7 +14,8 @@ wrong place changes the hash. GET /_sha?size=N&seed=S gives the expected SHA-256
 Scenarios: the first path segment picks the behaviour, the last one is the file name. Query: size (bytes,
 default 3_000_000), seed (default 1), and for some scenarios more (below).
 
-    /file/<name>             Range (206) + ETag + Last-Modified; cd=<variant> adds a Content-Disposition
+    /file/<name>             Range (206) + ETag + Last-Modified; cd=<variant> adds a Content-Disposition;
+                             rate=B (here, /changing and /huge too) limits each response to B bytes per second
     /norange/<name>          200 always, Range ignored, no Accept-Ranges
     /chunked/<name>          chunked transfer encoding, no Content-Length, no Range
     /redirect/<code>/<name>  301/302/307/308 to /file/<name> (same query)
@@ -29,7 +30,7 @@ default 3_000_000), seed (default 1), and for some scenarios more (below).
     /gzipwrong/<name>        gzip body that the client did not ask for, Content-Length of the plain size
     /shortbody/<name>        Content-Length larger than the body, then the connection closes
     /zero/<name>             0 bytes
-    /huge/<name>             10 GiB (Range only makes sense here); content made on the fly
+    /huge/<name>             10 GiB unless size= is given; content made on the fly
     /_sha  /_flip/<name>  /_reset  /_requests (JSON)  /_health
 """
 
@@ -224,6 +225,7 @@ class Handler(BaseHTTPRequestHandler):
         size = int(query.get("size", DEFAULT_SIZE))
         seed = query.get("seed", "1")
         name = rest[-1] if rest else "file.bin"
+        rate = int(query["rate"]) if "rate" in query else None
 
         if kind == "_health":
             return self.json({"ok": True, "https": self.server.https_ports})
@@ -246,7 +248,7 @@ class Handler(BaseHTTPRequestHandler):
             if query.get("cd") in DISPOSITIONS:
                 # Raw UTF-8 bytes, as many servers send them; http.server would write the header as latin-1.
                 extra.append(("Content-Disposition", DISPOSITIONS[query["cd"]].encode().decode("latin-1")))
-            return self.serve_file(name, query, seed, size, extra=extra)
+            return self.serve_file(name, query, seed, size, extra=extra, rate=rate)
         if kind == "norange":
             return self.serve_file(name, query, seed, size, ranges=False)
         if kind == "chunked":
@@ -296,7 +298,7 @@ class Handler(BaseHTTPRequestHandler):
         if kind == "changing":
             with state_lock:
                 generation = seeds.get(name, 0)
-            return self.serve_file(name, query, f"{seed}.{generation}", size)
+            return self.serve_file(name, query, f"{seed}.{generation}", size, rate=rate)
         if kind == "gzipwrong":
             body = gzip.compress(content(seed, 0, size), compresslevel=1)
             self.send_response(200)
@@ -320,7 +322,7 @@ class Handler(BaseHTTPRequestHandler):
         if kind == "zero":
             return self.send(200, [("Content-Type", "application/octet-stream"), ("Accept-Ranges", "bytes")])
         if kind == "huge":
-            return self.serve_file(name, query, seed, HUGE)
+            return self.serve_file(name, query, seed, int(query.get("size", HUGE)), rate=rate)
         self.send(404, [("Content-Type", "text/plain")], b"unknown scenario\n")
 
 
