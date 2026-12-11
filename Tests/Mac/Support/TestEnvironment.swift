@@ -6,14 +6,36 @@ import Testing
 /// geçici bir klasöre yönlendirilir. Ortam değişkenleri uygulama kodu ilk okumadan önce ayarlanmalı;
 /// bu yüzden her test `TestEnvironment.prepare()` ile başlar (yalnızca ilk çağrı iş yapar).
 enum TestEnvironment {
-    /// Bu test çalıştırmasının kök klasörü; `scripts/test.sh` bitince siler.
+    /// Bu test çalıştırmasının kök klasörü. `scripts/test.sh` kendi klasörünü (KD_TEST_ROOT) bitince siler;
+    /// doğrudan `swift test` ile çalışınca geçici klasördeki kök süreç biterken siliniyor.
     static let root: URL = {
         // Boş değer verilmemiş sayılır: URL(fileURLWithPath: "") çalışma klasörü olur, testler deponun köküne yazardı.
-        let base = ProcessInfo.processInfo.environment["KD_TEST_ROOT"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0) }
-            ?? FileManager.default.temporaryDirectory.appendingPathComponent("KDDownloadManagerTests-\(getpid())")
+        if let given = ProcessInfo.processInfo.environment["KD_TEST_ROOT"].flatMap({ $0.isEmpty ? nil : URL(fileURLWithPath: $0) }) {
+            try? FileManager.default.createDirectory(at: given, withIntermediateDirectories: true)
+            return given
+        }
+        // Önceden silinmeden kalanlar (çöken ya da yarıda kesilen çalıştırmalar) temizlenir. QA Faz 8: 1 günde
+        // 60 klasör, 5,3 GB birikmişti (KDDM-S-015).
+        sweepStale(in: FileManager.default.temporaryDirectory)
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("\(rootPrefix)\(getpid())")
         try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        atexit { try? FileManager.default.removeItem(at: TestEnvironment.root) }
         return base
     }()
+
+    static let rootPrefix = "KDDownloadManagerTests-"
+
+    /// `parent` içindeki, süreci artık çalışmayan test köklerini siler.
+    static func sweepStale(in parent: URL) {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: parent.path)) ?? []
+        for name in names where name.hasPrefix(rootPrefix) {
+            guard let pid = Int32(name.dropFirst(rootPrefix.count)), pid != getpid() else { continue }
+            // ESRCH: böyle bir süreç yok. (EPERM: başka kullanıcının süreci, yaşıyor.)
+            if kill(pid, 0) != 0 && errno == ESRCH {
+                try? FileManager.default.removeItem(at: parent.appendingPathComponent(name))
+            }
+        }
+    }
 
     /// Köprü testlerinin portu; kurulu uygulamanın 47615'iyle çakışmaz.
     static let bridgePort: UInt16 = 47_690

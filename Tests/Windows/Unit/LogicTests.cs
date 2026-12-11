@@ -277,6 +277,26 @@ public class FormatTests
         Assert.Equal(["a ** b"], AppUpdater.DisplayNotes("a ** b").Select(Show));
     }
 
+    /// <summary>QA phase 8, KDDM-S-015: plain <c>dotnet test</c> runs left their temp root behind.</summary>
+    [Fact]
+    public void StaleRootsOfFinishedRunsAreRemoved()
+    {
+        var parent = TestEnvironment.Scratch();
+        using var finished = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(OperatingSystem.IsWindows() ? "cmd.exe" : "/usr/bin/true")
+        { Arguments = OperatingSystem.IsWindows() ? "/c exit" : "", UseShellExecute = false })!;
+        finished.WaitForExit();
+        var names = new[]
+        {
+            TestEnvironment.RootPrefix + finished.Id,                 // removed
+            TestEnvironment.RootPrefix + Environment.ProcessId,       // this run: kept
+            TestEnvironment.RootPrefix + "abc",                       // not a number: kept
+            "SomethingElse-1",                                        // kept
+        };
+        foreach (var name in names) Directory.CreateDirectory(Path.Combine(parent, name, "scratch"));
+        TestEnvironment.SweepStale(parent);
+        Assert.Equal(names.Skip(1).Order(), Directory.EnumerateDirectories(parent).Select(Path.GetFileName).Order());
+    }
+
     /// <summary>QA phase 7, KDDM-W-011: a failed update check showed .NET's English text ("No such host is known.",
     /// "The request was canceled due to the configured HttpClient.Timeout…", "'<' is an invalid start of a value…").</summary>
     [Fact]
