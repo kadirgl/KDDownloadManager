@@ -28,6 +28,19 @@ struct SharedServerSpecialTests {
         await TestEnvironment.wait(timeout: seconds, poll: 0.2) { item.status == .completed || item.isFailed }
     }
 
+    /// QA Faz 5: "drop-always" senaryosu her yanıtı kalanın yarısında kesiyordu; Windows'taki aria2 beklemeden
+    /// yeniden istediği için kalan yarıya yarıya inip dosyayı bitirebiliyordu (10'da 1). Sunucu artık son baytı
+    /// hiç göndermiyor; bu test sunucunun bu sözünü tutup tutmadığına bakar.
+    @Test("Test sunucusu: /dropall dosyanın son baytını hiç göndermez")
+    func dropAllNeverServesLastByte() async throws {
+        let url = try #require(URL(string: SharedServer.resolve("{http}/dropall/kd-dropall-last.bin")))
+        // Yarıya bölme tek başına son 1 baytlık isteği bütün olarak gönderiyordu.
+        var request = URLRequest(url: url)
+        request.setValue("bytes=2999999-2999999", forHTTPHeaderField: "Range")
+        let body = try? await URLSession.shared.data(for: request).0
+        #expect((body ?? Data()).isEmpty, "son bayt gönderildi: \(body?.count ?? -1) bayt")
+    }
+
     /// Duraklatılmışken sunucudaki dosya değişti (yeni ETag). Devam edince ya yeni dosya baştan, bütün olarak
     /// iner ya da hata verir; eski ve yeni dosyanın karışımı "tamamlandı" sayılmamalı (sessiz bozulma).
     @Test("Devam ederken sunucudaki dosya değişti: karışık dosya tamamlandı sayılmaz")

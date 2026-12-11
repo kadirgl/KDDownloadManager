@@ -190,8 +190,12 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             start, end = 0, size
         cut_at = None
-        if cut == "all" or (cut == "once" and self.first_time(name, start)):
+        if cut == "once" and self.first_time(name, start):
             cut_at = start + max((end - start) // 2, 1)
+        elif cut == "all":
+            # Never the last byte: halving alone lets a client that retries at once (aria2 on Windows) creep up
+            # to the end and finish the file (QA phase 5); "every response is cut" must really never complete.
+            cut_at = min(start + max((end - start) // 2, 1), size - 1)
         self.stream(seed, start, end, rate=rate, cut_at=cut_at)
 
     def first_time(self, name, start):
