@@ -345,6 +345,12 @@ final class Aria2Engine: DownloadEngine {
             item.downloadedBytes = item.totalBytes
             item.destination = roots[item.id].map { URL(fileURLWithPath: $0) }
             detailsKnown.remove(gid)
+            // Yarım dosya indirme sürerken silindiyse aria2 silinen dosyaya yazmayı sürdürüp "bitti" diyor;
+            // listede açılamayan bir "tamamlandı" satırı kalmasın.
+            if let destination = item.destination, !FileManager.default.fileExists(atPath: destination.path) {
+                item.setStatus(.failed(String(localized: "İndirilen dosya bulunamadı; indirme sürerken silinmiş ya da taşınmış olabilir")))
+                return
+            }
             item.setStatus(.completed)
         default:
             break

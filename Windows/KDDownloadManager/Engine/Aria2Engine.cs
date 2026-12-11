@@ -311,6 +311,13 @@ public sealed partial class Aria2Engine : IDownloadEngine
                 item.DownloadedBytes = item.TotalBytes;
                 item.Destination = roots.GetValueOrDefault(item.Id);
                 detailsKnown.Remove(gid);
+                // If the partial file was deleted during the download, aria2 can keep writing to the deleted file and
+                // report it done; no "completed" row that cannot be opened.
+                if (item.Destination is { } destination && !File.Exists(destination) && !Directory.Exists(destination))
+                {
+                    item.SetStatus(DownloadStatus.Failed(L.T("İndirilen dosya bulunamadı; indirme sürerken silinmiş ya da taşınmış olabilir")));
+                    break;
+                }
                 item.SetStatus(DownloadStatus.Completed);
                 break;
         }

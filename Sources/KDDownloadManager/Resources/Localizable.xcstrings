@@ -3932,6 +3932,16 @@
         }
       }
     },
+    "İndirilen dosya bulunamadı; indirme sürerken silinmiş ya da taşınmış olabilir": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The downloaded file is missing; it may have been deleted or moved during the download"
+          }
+        }
+      }
+    },
     "İndirilen dosya doğrulanamadı (SHA-256 uyuşmuyor); kurulmadı": {
       "extractionState": "stale",
       "localizations": {
