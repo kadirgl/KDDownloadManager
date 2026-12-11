@@ -289,3 +289,48 @@ public class SharedServerStressTests(ITestOutputHelper output)
         Assert.Equal(await SharedServer.ExpectedHash(size, "u"), Hash(partial));
     });
 }
+
+/// <summary>QA phase 5: the app is killed (Stop-Process -Force) mid-download; aria2 dies with it (job object). Reopened
+/// with the same list, the download goes on from the saved progress and the file is intact. Two runs driven by
+/// Tests/Server/win-crash-probe.ps1: phase 1 downloads and waits to be killed, phase 2 reopens the list.</summary>
+public class CrashProbe(ITestOutputHelper output)
+{
+    static string? Dir => Environment.GetEnvironmentVariable("KD_CRASH_PROBE") is { Length: > 0 } d ? d : null;
+    const long Size = 30_000_000;
+
+    [SharedServerFact]
+    public Task KilledMidDownload() => Dir is not { } dir || Environment.GetEnvironmentVariable("KD_CRASH_PHASE") != "1"
+        ? Task.CompletedTask
+        : UiThread.Run(async () =>
+        {
+            var store = new DownloadStore(new Aria2Engine(), new DownloadArchive(Path.Combine(dir, "list.json")));
+            store.AddLinks(SharedServer.Resolve($"{{http}}/file/kd-crash.bin?size={Size}&seed=k&rate=60000"));
+            var item = store.Items[0];
+            await TestEnvironment.WaitUntil(() => item.DownloadedBytes > Size / 3, 120);
+            await Task.Delay(11_000); // past one more automatic save of aria2's control file
+            store.Save();
+            File.WriteAllText(Path.Combine(dir, "ready"), $"{Environment.ProcessId} {item.DownloadedBytes}");
+            await Task.Delay(180_000);
+        });
+
+    [SharedServerFact]
+    public Task Reopened() => Dir is not { } dir || Environment.GetEnvironmentVariable("KD_CRASH_PHASE") != "2"
+        ? Task.CompletedTask
+        : UiThread.Run(async () =>
+        {
+            var store = new DownloadStore(new Aria2Engine(), new DownloadArchive(Path.Combine(dir, "list.json")));
+            var item = Assert.Single(store.Items);
+            await Task.Delay(4000);
+            var afterReopen = item.DownloadedBytes;
+            Assert.True(await TestEnvironment.WaitUntil(() => item.IsCompleted || item.IsFailed, 240), item.Status.Kind.ToString());
+            var file = Path.Combine(item.Folder, "kd-crash.bin");
+            var hash = File.Exists(file) ? Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(file))) : "";
+            var fields = new Dictionary<string, object?> { ["id"] = "killed-mid-download", ["bytesAfterReopen"] = afterReopen,
+                ["status"] = item.Status.Kind.ToString(), ["hashOK"] = hash == await SharedServer.ExpectedHash(Size, "k") };
+            SharedServer.Record(fields);
+            output.WriteLine(JsonSerializer.Serialize(fields));
+            Assert.True(item.IsCompleted, item.Status.Message);
+            Assert.True((bool)fields["hashOK"]!);
+            Assert.True(afterReopen > Size / 4, $"progress lost: {afterReopen} bytes after reopening");
+        });
+}
