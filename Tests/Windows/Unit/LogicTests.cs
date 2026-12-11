@@ -277,6 +277,24 @@ public class FormatTests
         Assert.Equal(["a ** b"], AppUpdater.DisplayNotes("a ** b").Select(Show));
     }
 
+    /// <summary>QA phase 7, KDDM-W-011: a failed update check showed .NET's English text ("No such host is known.",
+    /// "The request was canceled due to the configured HttpClient.Timeout…", "'<' is an invalid start of a value…").</summary>
+    [Fact]
+    public async Task UpdateErrorsAreReadable()
+    {
+        using var client = new HttpClient();
+        var refused = await Assert.ThrowsAnyAsync<HttpRequestException>(() => client.GetAsync("http://127.0.0.1:9/"));
+        Assert.Equal("Güncelleme sunucusuna bağlanılamadı; internet bağlantınızı kontrol edin", AppUpdater.Describe(refused));
+        var noHost = new HttpRequestException("No such host is known. (api.github.com:443)", new System.Net.Sockets.SocketException(11001));
+        Assert.Equal("Güncelleme sunucusuna bağlanılamadı; internet bağlantınızı kontrol edin", AppUpdater.Describe(noHost));
+        var timeout = new TaskCanceledException("The request was canceled due to the configured HttpClient.Timeout of 30 seconds elapsing.", new TimeoutException());
+        Assert.Equal("Güncelleme sunucusu yanıt vermedi; biraz sonra tekrar deneyin", AppUpdater.Describe(timeout));
+        var html = Assert.ThrowsAny<System.Text.Json.JsonException>(() => System.Text.Json.Nodes.JsonNode.Parse("<html>giriş</html>"));
+        Assert.Equal("Güncelleme bilgisi okunamadı", AppUpdater.Describe(html));
+        Assert.Equal("Diskte yer kalmadı", AppUpdater.Describe(new IOException("There is not enough space on the disk.", unchecked((int)0x80070070))));
+        Assert.Equal("başka bir şey", AppUpdater.Describe(new InvalidOperationException("başka bir şey")));
+    }
+
     [Fact]
     public void ErrorTexts()
     {
