@@ -145,6 +145,9 @@ public sealed class ListPage : UserControl
             store.PropertyChanged += OnStoreChanged;
             AppUpdater.Shared.Changed += ScheduleRefresh;
             slowTimer.Start();
+            // The panel shows the same page again on its next opening (KDDM-W-008): start it as a new one would.
+            if (search != null && search.Text != store.SearchText) search.Text = store.SearchText;
+            scroll.ChangeView(null, 0, null, true);
             Refresh();
             Focus(FocusState.Programmatic);
         };

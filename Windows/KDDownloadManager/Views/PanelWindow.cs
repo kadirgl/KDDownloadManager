@@ -21,6 +21,13 @@ public sealed class PanelWindow : Window
     readonly DownloadStore store;
     readonly Grid root = new();
     readonly Border host = new();
+    /// <summary>
+    /// The list screen, kept for the next opening instead of a new one each time. WinUI never frees an element that once
+    /// had the keyboard focus (even a bare UserControl), and the panel focuses the list on every opening: each opening
+    /// left a list page and its rows behind, about 100 MB after 10 openings with 490 finished downloads
+    /// (QA phase 6, KDDM-W-008). Dropped when the theme, accent or language changes, so it is built again with them.
+    /// </summary>
+    ListPage? list;
     public IntPtr Handle { get; }
     public event Action? Deactivated;
     public bool IsOpen { get; private set; }
@@ -70,6 +77,7 @@ public sealed class PanelWindow : Window
         Settings.Changed += key =>
         {
             if (key is Settings.AppTheme) root.RequestedTheme = Theme.ElementTheme;
+            if (key is Settings.AccentColor or Settings.AccentCustomColor or Settings.AppTheme or Settings.Language) list = null;
             if (key is Settings.AccentColor or Settings.AccentCustomColor or Settings.AppTheme) Rebuild();
         };
     }
@@ -90,7 +98,7 @@ public sealed class PanelWindow : Window
                 Route.AddLink => new AddLinkPage(store),
                 Route.Settings => new SettingsPage(store),
                 Route.Onboarding => new OnboardingPage(store),
-                _ => new ListPage(store),
+                _ => list ??= new ListPage(store),
             };
         }
         catch (Exception e) { App.Log("Screen failed: " + e); }
