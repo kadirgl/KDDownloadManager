@@ -562,8 +562,28 @@ public sealed partial class YtDlpEngine : IDownloadEngine
             try { File.Delete(fragment); } catch { }
     }
 
+    /// <summary>Right after yt-dlp and ffmpeg are killed a file in the folder can still be held open for a moment (the
+    /// dying process, Defender scanning the new file): the delete then failed and left the folder, often with the
+    /// fragments, until the next launch. Tried again a few times in the background.</summary>
     static void RemoveTemporaryFolder(Guid id)
     {
-        try { Directory.Delete(TemporaryFolder(id), true); } catch { }
+        var folder = TemporaryFolder(id);
+        if (TryDelete(folder)) return;
+        _ = Task.Run(async () =>
+        {
+            foreach (var delay in new[] { 250, 500, 1000, 2000, 4000, 8000 })
+            {
+                await Task.Delay(delay);
+                if (TryDelete(folder)) return;
+            }
+        });
+
+        static bool TryDelete(string folder)
+        {
+            try { Directory.Delete(folder, true); }
+            catch (DirectoryNotFoundException) { }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
+            return !Directory.Exists(folder);
+        }
     }
 }
