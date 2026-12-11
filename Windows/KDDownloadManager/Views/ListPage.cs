@@ -417,23 +417,29 @@ public sealed class ListPage : UserControl
         foreach (var (id, view) in views) view.Selected = store.Selection == id;
     }
 
-    /// <summary>Makes a row when it comes on screen and drops it when it leaves (out of the tree, so it stops listening
-    /// to its download and can be collected).</summary>
+    /// <summary>Gives the list a row when one comes on screen and takes it back when it leaves. Rows are kept in a
+    /// pool and shown again for other downloads: the list only ever has about a screenful of them (KDDM-W-007).</summary>
     sealed class RowFactory(ListPage page) : IElementFactory
     {
+        readonly Stack<RowView> pool = new();
+
         public UIElement GetElement(ElementFactoryGetArgs args)
         {
             if (args.Data is not DownloadItem item) return page.completedHint;
-            if (!page.views.TryGetValue(item.Id, out var view))
-                page.views[item.Id] = view = new RowView(page.store, item);
+            var view = pool.Count > 0 ? pool.Pop() : new RowView(page.store, item);
+            view.Show(item);
             view.Selected = page.store.Selection == item.Id;
+            page.views[item.Id] = view;
             return view;
         }
 
         public void RecycleElement(ElementFactoryRecycleArgs args)
         {
-            if (args.Element is RowView view && page.views.GetValueOrDefault(view.Item.Id) == view) page.views.Remove(view.Item.Id);
             (args.Parent as Panel)?.Children.Remove(args.Element);
+            if (args.Element is not RowView view) return;
+            if (page.views.GetValueOrDefault(view.Item.Id) == view) page.views.Remove(view.Item.Id);
+            view.Hide();
+            pool.Push(view);
         }
     }
 

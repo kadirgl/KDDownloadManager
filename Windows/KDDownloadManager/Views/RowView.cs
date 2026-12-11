@@ -17,7 +17,7 @@ namespace KDDownloadManager.Views;
 public sealed class RowView : UserControl
 {
     readonly DownloadStore store;
-    public DownloadItem Item { get; }
+    public DownloadItem Item { get; private set; }
 
     readonly Border card = new();
     readonly Border tile = new();
@@ -63,23 +63,48 @@ public sealed class RowView : UserControl
         PointerExited += (_, _) => { hovering = false; RefreshActions(); };
         Tapped += (_, _) =>
         {
-            store.Selection = item.Id;
+            store.Selection = Item.Id;
             Ui.FocusList(this);
         };
-        DoubleTapped += (_, _) => { if (item.IsCompleted && !Shell.Open(item.Destination)) Shell.Beep(); };
+        DoubleTapped += (_, _) => { if (Item.IsCompleted && !Shell.Open(Item.Destination)) Shell.Beep(); };
         // XAML's own context menu (right click, Shift+F10, press and hold); filled when it opens.
         var menu = new MenuFlyout();
         menu.Opening += (_, _) =>
         {
-            store.Selection = item.Id;
+            store.Selection = Item.Id;
             FillContextMenu(menu);
         };
         TrackMenu(menu);
         ContextFlyout = menu;
         DragStarting += OnDragStarting;
-        Loaded += (_, _) => item.PropertyChanged += OnItemChanged;
-        Unloaded += (_, _) => item.PropertyChanged -= OnItemChanged;
         Refresh();
+    }
+
+    bool attached;
+
+    /// <summary>
+    /// The list shows this row for <paramref name="item"/>: it follows that download. Rows are reused for other
+    /// downloads as the list scrolls or changes (QA phase 6, KDDM-W-007): rows the list dropped were never freed, and
+    /// with Loaded/Unloaded the download also kept them subscribed and updating; CPU and memory grew with every finished
+    /// download while the panel was open.
+    /// </summary>
+    public void Show(DownloadItem item)
+    {
+        if (attached && item == Item) return;
+        Hide();
+        Item = item;
+        hovering = false;
+        attached = true;
+        Item.PropertyChanged += OnItemChanged;
+        Refresh();
+    }
+
+    /// <summary>The list no longer shows this row: it stops following its download until it is shown again.</summary>
+    public void Hide()
+    {
+        if (!attached) return;
+        attached = false;
+        Item.PropertyChanged -= OnItemChanged;
     }
 
     public bool Selected
