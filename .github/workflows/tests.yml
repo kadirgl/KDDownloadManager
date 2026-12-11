@@ -74,23 +74,32 @@ jobs:
           $t = "$PWD\Windows\dist\tools-x64"
           "$t", "$t\yt-dlp", "$t\ffmpeg" | Add-Content $env:GITHUB_PATH
 
-      - name: Ortak test sunucusu
-        run: |
-          # Sunucu sertifikalarını openssl ile üretir; runner'da yoksa Git'inkisi.
-          if (-not (Get-Command openssl -ErrorAction SilentlyContinue)) { $env:PATH = "C:\Program Files\Git\usr\bin;$env:PATH" }
-          Start-Process python -ArgumentList 'Tests/Server/kdtest_server.py','--host','127.0.0.1','--port','47700' `
-            -RedirectStandardOutput "$env:RUNNER_TEMP\kdtest_server.log" -RedirectStandardError "$env:RUNNER_TEMP\kdtest_server.err"
-          foreach ($i in 1..50) {
-            try { Invoke-WebRequest http://127.0.0.1:47700/ -UseBasicParsing | Out-Null; exit 0 } catch { Start-Sleep -Milliseconds 200 }
-          }
-          Get-Content "$env:RUNNER_TEMP\kdtest_server.err"; exit 1
-
-      - name: Testler
+      # Sunucu testlerle aynı adımda açılır: Windows runner'ı bir adımın başlattığı süreçleri adım bitince kapatıyor
+      # (ayrı adımda açılan sunucu testler başlarken yoktu, "actively refused").
+      - name: Testler (ortak test sunucusuyla)
         env:
           KD_TEST_SERVER: http://127.0.0.1:47700
           DOTNET_CLI_TELEMETRY_OPTOUT: 1
           DOTNET_NOLOGO: 1
-        run: dotnet test Tests/Windows -p:Platform=x64 --logger "trx;LogFileName=windows-x64.trx" --results-directory test-results
+        run: |
+          # Sunucu sertifikalarını openssl ile üretir; runner'da yoksa Git'inkisi.
+          if (-not (Get-Command openssl -ErrorAction SilentlyContinue)) { $env:PATH = "C:\Program Files\Git\usr\bin;$env:PATH" }
+          $server = Start-Process python -PassThru -NoNewWindow -ArgumentList 'Tests/Server/kdtest_server.py','--host','127.0.0.1','--port','47700' `
+            -RedirectStandardOutput "$env:RUNNER_TEMP\kdtest_server.log" -RedirectStandardError "$env:RUNNER_TEMP\kdtest_server.err"
+          $up = $false
+          foreach ($i in 1..50) {
+            try { Invoke-WebRequest http://127.0.0.1:47700/ -UseBasicParsing | Out-Null; $up = $true; break } catch { Start-Sleep -Milliseconds 200 }
+          }
+          if (-not $up) { Get-Content "$env:RUNNER_TEMP\kdtest_server.err"; exit 1 }
+          dotnet test Tests/Windows -p:Platform=x64 --logger "trx;LogFileName=windows-x64.trx" --results-directory test-results
+          $code = $LASTEXITCODE
+          if ($server.HasExited) { Write-Host "::warning::Test sunucusu testler sırasında kapandı (çıkış $($server.ExitCode))" }
+          else { Stop-Process -Id $server.Id -Force }
+          exit $code
+
+      - name: Test sunucusunun günlüğü
+        if: failure()
+        run: Get-Content "$env:RUNNER_TEMP\kdtest_server.err" -Tail 60 -ErrorAction SilentlyContinue
 
       - name: Sonuçlar
         if: always()

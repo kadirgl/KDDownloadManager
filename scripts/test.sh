@@ -61,11 +61,17 @@ run_extension() {
         echo "  node yok (brew install node); eklenti testleri atlandı."
         return 2
     fi
-    local args=(--test)
+    # Biçim sabit: terminal yokken (CI) node TAP yazıyor ve aşağıdaki süzgeç başarısız testin adını gizliyordu.
+    local args=(--test --test-reporter=spec)
     [[ -n "${KD_TEST_FILTER:-}" ]] && args+=(--test-name-pattern "$KD_TEST_FILTER")
     node "${args[@]}" Tests/Extension/*.test.mjs 2>&1 | tee "$ROOT/extension.log" \
         | grep -E --line-buffered '^✖|^ℹ (pass|fail)|AssertionError|actual:|expected:'
-    return "${PIPESTATUS[0]}"
+    local status=${PIPESTATUS[0]}
+    # Başarısızsa ayrıntısı (spec'in sondaki "failing tests" bölümü: test adı, beklenen/gelen, yığın).
+    if [[ $status -ne 0 ]]; then
+        sed -n '/^✖ failing tests:/,$p' "$ROOT/extension.log" | grep -vE '\(node:|^\s+at async |^\s+at node:' | head -80
+    fi
+    return "$status"
 }
 
 for SUITE in "${SUITES[@]}"; do
