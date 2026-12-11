@@ -446,7 +446,10 @@ public sealed class DownloadStore : INotifyPropertyChanged
             if (item.Source == DownloadSource.Direct && Items.Any(other => other.Source == DownloadSource.Direct
                 && string.Equals(Path.GetFullPath(other.Folder), Path.GetFullPath(item.Folder), StringComparison.OrdinalIgnoreCase)
                 && string.Equals(other.FileName, item.FileName, StringComparison.OrdinalIgnoreCase)
-                && (chosen == null || !other.IsCompleted)))
+                && (chosen == null || !other.IsCompleted))
+                // A file with that name on disk that isn't in the list (cleared, or from another program) is kept too. Only
+                // for a known name: one guessed from the address may change when the server answers (the engine handles it).
+                || item.Source == DownloadSource.Direct && item.PreferredName != null && File.Exists(Path.Combine(item.Folder, item.PreferredName)))
             {
                 var unique = FreshName(item.FileName, item.Folder);
                 item.FileName = unique;

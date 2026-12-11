@@ -444,4 +444,114 @@ public class Aria2DownloadTests : IDisposable
         Assert.True(item.IsCompleted, item.Status.Message);
         Assert.Equal(content, File.ReadAllBytes(Path.Combine(TestEnvironment.Downloads, name)));
     }
+
+    static async Task Finished(DownloadItem item)
+    {
+        Assert.True(await TestEnvironment.WaitUntil(() => item.IsCompleted || item.IsFailed, 40));
+        Assert.True(item.IsCompleted, item.Status.Message);
+    }
+
+    /// <summary>
+    /// Klasörde aynı adlı, listede olmayan bir dosya (ör. eski sürüm): aria2 onu yarım kalmış indirme sanıp yeni dosyanın
+    /// devamını üstüne ekliyordu; boyutu aynıysa hiç indirmeden "tamamlandı" diyordu.
+    /// </summary>
+    [WindowsTheory]
+    [InlineData(1_000_000)]
+    [InlineData(2_500_000)]
+    [InlineData(3_000_000)]
+    public async Task ExistingFileIsNotContinued(int oldSize)
+    {
+        var name = $"kurulum-{Guid.NewGuid().ToString("N")[..6]}.bin";
+        var old = TestServer.Pattern(oldSize, 11);
+        var content = TestServer.Pattern(2_500_000, 12);
+        var existing = Path.Combine(TestEnvironment.Downloads, name);
+        File.WriteAllBytes(existing, old);
+        server.Route("/" + name, TestServer.Response.File(content));
+        var store = new DownloadStore(new Aria2Engine(), null);
+        store.Add([new DownloadRequest(server.Url("/" + name), name)]);
+        var item = store.Items[0];
+        await Finished(item);
+        Assert.Equal(old, File.ReadAllBytes(existing));
+        Assert.Equal(Path.GetFileNameWithoutExtension(name) + " (1).bin", Path.GetFileName(item.Destination));
+        Assert.Equal(content, File.ReadAllBytes(item.Destination!));
+    }
+
+    /// <summary>Ad ancak indirme başlayınca sunucudan öğreniliyor (panelden eklenen link): liste önceden denetleyemez.</summary>
+    [WindowsFact]
+    public async Task ExistingFileWithServerGivenNameIsNotContinued()
+    {
+        var name = $"rapor-{Guid.NewGuid().ToString("N")[..6]}.bin";
+        var old = TestServer.Pattern(1_000_000, 13);
+        var content = TestServer.Pattern(2_500_000, 14);
+        var existing = Path.Combine(TestEnvironment.Downloads, name);
+        File.WriteAllBytes(existing, old);
+        server.Route("/indir", TestServer.Response.File(content, new() { ["Content-Disposition"] = $"attachment; filename=\"{name}\"" }));
+        var store = new DownloadStore(new Aria2Engine(), null);
+        store.AddLinks(server.Url("/indir"));
+        var item = store.Items[0];
+        await Finished(item);
+        Assert.Equal(old, File.ReadAllBytes(existing));
+        Assert.NotEqual(Path.GetFullPath(existing), Path.GetFullPath(item.Destination!));
+        Assert.Equal(Path.GetFileName(item.Destination), item.FileName);
+        Assert.Equal(content, File.ReadAllBytes(item.Destination!));
+    }
+
+    /// <summary>
+    /// Uygulama kapanıp açılınca yarım indirme baştan değil kaldığı yerden, aynı dosyada sürer; ad sunucudan gelmiş ve
+    /// aria2 aynı adlı eski dosya yüzünden onu değiştirmiş olsa bile.
+    /// </summary>
+    [WindowsTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ResumesOwnPartialFileInNewSession(bool nameTaken)
+    {
+        var name = $"yarim-{Guid.NewGuid().ToString("N")[..6]}.bin";
+        var old = TestServer.Pattern(1_000_000, 15);
+        var content = TestServer.Pattern(3_000_000, 16);
+        var existing = Path.Combine(TestEnvironment.Downloads, name);
+        if (nameTaken) File.WriteAllBytes(existing, old);
+        var path = "/yarim-" + name;
+        server.Route(path, TestServer.Response.File(content, new() { ["Content-Disposition"] = $"attachment; filename=\"{name}\"" }));
+        var archive = new DownloadArchive(Path.Combine(TestEnvironment.Scratch(), "downloads.json"));
+
+        var engine = new Aria2Engine();
+        var store = new DownloadStore(engine, archive);
+        store.AddLinks(server.Url(path), speedLimit: 400_000);
+        var item = store.Items[0];
+        Assert.True(await TestEnvironment.WaitUntil(() => item.DownloadedBytes > 500_000, 30));
+        store.TogglePause(item);
+        await Task.Delay(1000);
+        store.Shutdown();
+        var partial = Path.Combine(item.Folder, item.FileName);
+        Assert.True(File.Exists(partial + ".aria2"));
+        server.Requests.Clear();
+
+        var reopened = new DownloadStore(new Aria2Engine(), archive);
+        var resumed = reopened.Items[0];
+        reopened.SetSpeedLimit(null, resumed);
+        reopened.TogglePause(resumed);
+        await Finished(resumed);
+        Assert.Equal(Path.GetFullPath(partial), Path.GetFullPath(resumed.Destination!));
+        Assert.Equal(content, File.ReadAllBytes(partial));
+        Assert.Contains(server.RequestsTo(path), r => r.Headers.TryGetValue("range", out var range) && !range.StartsWith("bytes=0-"));
+        if (nameTaken) Assert.Equal(old, File.ReadAllBytes(existing));
+    }
+
+    /// <summary>Sunucu önce hata verip sonra düzelirse yeniden deneme adı değiştirmez, yarım dosya bırakmaz.</summary>
+    [WindowsFact]
+    public async Task RetryKeepsTheName()
+    {
+        var name = $"tekrar-{Guid.NewGuid().ToString("N")[..6]}.bin";
+        var content = TestServer.Pattern(2_500_000, 17);
+        var requests = 0;
+        server.Route("/" + name, _ => Interlocked.Increment(ref requests) <= 1
+            ? new TestServer.Response(429, new() { ["Content-Type"] = "text/plain" }, [], false) : TestServer.Response.File(content));
+        var store = new DownloadStore(new Aria2Engine(), null);
+        store.AddLinks(server.Url("/" + name));
+        var item = store.Items[0];
+        await Finished(item);
+        Assert.True(requests > 1);
+        Assert.Equal(name, item.FileName);
+        Assert.Equal(content, File.ReadAllBytes(Path.Combine(TestEnvironment.Downloads, name)));
+    }
 }
