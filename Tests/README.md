@@ -16,6 +16,8 @@ Derleme hazırsa yaklaşık 15 saniye sürer. Bir test başarısız olursa çık
 | `git push` | `scripts/hooks/pre-push` testleri çalıştırır; biri geçmezse push yapılmaz. Yalnızca belge ya da site (`docs/`, `*.md`) değiştiyse atlanır. Acil durumda: `git push --no-verify`. |
 | `scripts/release.sh` | Paketlemeden önce testlerin hepsi çalışır. Biri geçmezse, ya da .NET veya node yoksa, sürüm çıkmaz. |
 | `scripts/release-windows.sh` | Windows testleri geçmeden paketler GitHub'a yüklenmez. |
+| GitHub'a her push ve çekme isteği | `.github/workflows/tests.yml`: macos-latest'te Mac ve eklenti, windows-latest'te (gerçek x64) Windows mantık katmanı; ortak test sunucusu açık. |
+| `scripts/win-test.sh` | Elle: kaynakları Windows sanal makinesine kopyalar, ortak sunucuyu VMware ağında açar, bütün Windows testlerini ARM64'te koşar, sonuçları (TRX; `--coverage` ile kapsam) `dist/test-results/` altına getirir. |
 
 Kanca depoyla gelir ama her klonda bir kez açılmalı:
 
@@ -122,7 +124,7 @@ dotnet test Tests/Windows --filter FullyQualifiedName~BridgeTests
   ```
 
   `scripts/test.sh` onu `~/.dotnet`'te kendisi bulur. Windows arayüzü (WinUI) ve gerçek `aria2c.exe` testleri
-  yalnızca Windows'ta çalışır. Sanal makinede `dotnet test Tests\Windows` komutuyla çalıştırılır; HLS testi için
+  yalnızca Windows'ta çalışır. Mac'ten `scripts/win-test.sh` ile ya da sanal makinede `dotnet test Tests\Windows` komutuyla çalıştırılır; HLS testi için
   paketlenen `yt-dlp.exe` ve `ffmpeg.exe` PATH'te olmalı (`scripts/release-windows.sh` `Windows\dist\tools-arm64` ile
   onun `yt-dlp` ve `ffmpeg` alt klasörlerini ekler), yoksa test başarısız olur.
 - Eklenti testleri için Node.js 18 ya da sonrası.
