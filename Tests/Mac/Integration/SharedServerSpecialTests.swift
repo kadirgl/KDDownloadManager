@@ -194,3 +194,96 @@ struct SharedServerSpecialTests {
         store.cancel(item)
     }
 }
+
+/// QA Faz 5: eşzamanlılık ve stres (ortak test sunucusu + gerçek aria2).
+@Suite("Ortak test sunucusu: stres (QA Faz 5)",
+       .enabled(if: SharedServer.base != nil, "KD_TEST_SERVER yok"),
+       .enabled(if: Executables.find("aria2c") != nil, "aria2c bulunamadı"),
+       .timeLimit(.minutes(6)))
+@MainActor
+struct SharedServerStressTests {
+    let store: DownloadStore
+    let folder: URL
+
+    init() {
+        TestEnvironment.prepare()
+        store = DownloadStore(engine: Aria2Engine())
+        folder = SettingsKey.downloadFolderURL
+    }
+
+    /// 50 link tek seferde: hepsi biter, her dosya kendi içeriğini taşır (karışma yok), aynı anda inen sayısı
+    /// ayardaki sınırı (3) aşmaz.
+    @Test("50 eşzamanlı indirme: hepsi doğru, sınır aşılmıyor")
+    func fiftyDownloads() async throws {
+        let run = UUID().uuidString.prefix(6)
+        let size = 1_000_000
+        let links = (0..<50).map { "{http}/file/kd-many-\(run)-\($0).bin?size=\(size)&seed=m\($0)&rate=600000" }
+        store.add(links: links.map(SharedServer.resolve).joined(separator: "\n"))
+        #expect(store.items.count == 50)
+        var mostAtOnce = 0
+        let started = Date()
+        let done = await TestEnvironment.wait(timeout: 240, poll: 0.1) {
+            mostAtOnce = max(mostAtOnce, store.items.count { $0.status == .downloading })
+            return store.items.allSatisfy { $0.status == .completed || $0.isFailed }
+        }
+        let failed = store.items.filter(\.isFailed).map { "\($0.fileName): \($0.status)" }
+        var wrong: [String] = []
+        for index in 0..<50 {
+            let file = folder.appendingPathComponent("kd-many-\(run)-\(index).bin")
+            let expected = try await SharedServer.expectedHash(size: size, seed: "m\(index)")
+            if (try? SharedServer.hash(of: file)) != expected { wrong.append(file.lastPathComponent) }
+        }
+        SharedServer.record(["id": "fifty-downloads", "seconds": Int(Date().timeIntervalSince(started)),
+                             "mostAtOnce": mostAtOnce, "failed": failed.count, "wrongHash": wrong.count])
+        #expect(done)
+        #expect(failed.isEmpty, "\(failed.prefix(5))")
+        #expect(wrong.isEmpty, "\(wrong.prefix(5))")
+        #expect(mostAtOnce <= SettingsKey.defaultMaxConcurrent, "aynı anda \(mostAtOnce) indirme")
+        #expect(Set(store.items.map(\.fileName)).count == 50)
+    }
+
+    /// Duraklat/devam düğmesine art arda 20 kez basıldı (çift sayı: sonunda iniyor). Dosya bozulmadan biter.
+    /// Sonra 21 kez (tek sayı): duraklatılmış kalır ve arkada inmeye devam etmez.
+    @Test("Duraklat/devam'a hızlıca 20 ve 21 kez basmak")
+    func rapidPauseResume() async throws {
+        let run = UUID().uuidString.prefix(6)
+        let size = 12_000_000
+        store.add(links: SharedServer.resolve("{http}/file/kd-toggle-\(run).bin?size=\(size)&seed=t&rate=1500000"))
+        let item = try #require(store.items.first)
+        #expect(await TestEnvironment.wait(timeout: 20) { item.downloadedBytes > 500_000 })
+        for _ in 0..<20 {
+            store.togglePause(item)
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        #expect(await TestEnvironment.wait(timeout: 90) { item.status == .completed || item.isFailed })
+        let file = folder.appendingPathComponent("kd-toggle-\(run).bin")
+        let expected = try await SharedServer.expectedHash(size: size, seed: "t")
+        let even = item.status == .completed && (try? SharedServer.hash(of: file)) == expected
+        #expect(item.status == .completed, "\(item.status)")
+        #expect(even, "dosya bozuk ya da eksik")
+
+        let name2 = "kd-toggle-odd-\(run).bin"
+        store.add(links: SharedServer.resolve("{http}/file/\(name2)?size=\(size)&seed=u&rate=1500000"))
+        let second = try #require(store.items.first)
+        #expect(await TestEnvironment.wait(timeout: 20) { second.downloadedBytes > 500_000 })
+        for _ in 0..<21 {
+            store.togglePause(second)
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        #expect(await TestEnvironment.wait(timeout: 10) { second.status == .paused }, "\(second.status)")
+        let partial = folder.appendingPathComponent(name2)
+        try await Task.sleep(for: .seconds(1))
+        let sizeThen = (try? FileManager.default.attributesOfItem(atPath: partial.path)[.size] as? Int) ?? 0
+        let bytesThen = second.downloadedBytes
+        try await Task.sleep(for: .seconds(4))
+        let grew = second.downloadedBytes != bytesThen
+            || (try? FileManager.default.attributesOfItem(atPath: partial.path)[.size] as? Int) ?? 0 != sizeThen
+        SharedServer.record(["id": "rapid-pause-resume", "evenOK": even, "oddStatus": "\(second.status)",
+                             "oddKeptDownloading": grew])
+        #expect(second.status == .paused)
+        #expect(!grew, "duraklatılmış görünen indirme arkada sürüyor")
+        store.togglePause(second)
+        #expect(await TestEnvironment.wait(timeout: 60) { second.status == .completed || second.isFailed })
+        #expect((try? SharedServer.hash(of: partial)) == (try await SharedServer.expectedHash(size: size, seed: "u")))
+    }
+}

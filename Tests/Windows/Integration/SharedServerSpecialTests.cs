@@ -206,3 +206,86 @@ public class OrphanProbe
             await Task.Delay(120_000);
         });
 }
+
+/// <summary>QA phase 5: concurrency and stress (shared test server + real aria2). Mac counterparts:
+/// SharedServerStressTests in SharedServerSpecialTests.swift.</summary>
+public class SharedServerStressTests(ITestOutputHelper output)
+{
+    static string Hash(string file) => File.Exists(file) ? Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(file))) : "";
+
+    void Record(Dictionary<string, object?> fields)
+    {
+        SharedServer.Record(fields);
+        output.WriteLine(JsonSerializer.Serialize(fields));
+    }
+
+    /// <summary>50 links at once: all finish, each file has its own content, never more at once than the limit (3).</summary>
+    [SharedServerFact]
+    public Task FiftyDownloads() => UiThread.Run(async () =>
+    {
+        var run = Guid.NewGuid().ToString("N")[..6];
+        const long size = 1_000_000;
+        var store = new DownloadStore(new Aria2Engine(), null);
+        store.AddLinks(string.Join("\n", Enumerable.Range(0, 50).Select(i =>
+            SharedServer.Resolve($"{{http}}/file/kd-many-{run}-{i}.bin?size={size}&seed=m{i}&rate=600000"))));
+        Assert.Equal(50, store.Items.Count);
+        var mostAtOnce = 0;
+        var started = DateTime.Now;
+        var done = await TestEnvironment.WaitUntil(() =>
+        {
+            mostAtOnce = Math.Max(mostAtOnce, store.Items.Count(i => i.Status.Kind == StatusKind.Downloading));
+            return store.Items.All(i => i.IsCompleted || i.IsFailed);
+        }, 240);
+        var failed = store.Items.Where(i => i.IsFailed).Select(i => $"{i.FileName}: {i.Status.Message}").ToList();
+        var wrong = new List<string>();
+        for (var i = 0; i < 50; i++)
+        {
+            var file = Path.Combine(TestEnvironment.Downloads, $"kd-many-{run}-{i}.bin");
+            if (Hash(file) != await SharedServer.ExpectedHash(size, $"m{i}")) wrong.Add(Path.GetFileName(file));
+        }
+        Record(new() { ["id"] = "fifty-downloads", ["seconds"] = (int)(DateTime.Now - started).TotalSeconds,
+            ["mostAtOnce"] = mostAtOnce, ["failed"] = failed.Count, ["wrongHash"] = wrong.Count });
+        Assert.True(done);
+        Assert.True(failed.Count == 0, string.Join("; ", failed.Take(5)));
+        Assert.True(wrong.Count == 0, string.Join("; ", wrong.Take(5)));
+        Assert.True(mostAtOnce <= Settings.DefaultMaxConcurrent, $"{mostAtOnce} at once");
+        Assert.Equal(50, store.Items.Select(i => i.FileName).Distinct().Count());
+    });
+
+    /// <summary>Pause/resume pressed 20 times quickly (even: ends downloading): the file finishes intact. Then 21 times
+    /// (odd): stays paused and does not keep downloading behind the scenes.</summary>
+    [SharedServerFact]
+    public Task RapidPauseResume() => UiThread.Run(async () =>
+    {
+        var run = Guid.NewGuid().ToString("N")[..6];
+        const long size = 12_000_000;
+        var store = new DownloadStore(new Aria2Engine(), null);
+        store.AddLinks(SharedServer.Resolve($"{{http}}/file/kd-toggle-{run}.bin?size={size}&seed=t&rate=1500000"));
+        var item = store.Items[0];
+        Assert.True(await TestEnvironment.WaitUntil(() => item.DownloadedBytes > 500_000, 20));
+        for (var i = 0; i < 20; i++) { store.TogglePause(item); await Task.Delay(30); }
+        Assert.True(await TestEnvironment.WaitUntil(() => item.IsCompleted || item.IsFailed, 90));
+        var evenOk = item.IsCompleted && Hash(Path.Combine(TestEnvironment.Downloads, $"kd-toggle-{run}.bin")) == await SharedServer.ExpectedHash(size, "t");
+
+        var name2 = $"kd-toggle-odd-{run}.bin";
+        store.AddLinks(SharedServer.Resolve($"{{http}}/file/{name2}?size={size}&seed=u&rate=1500000"));
+        var second = store.Items[0];
+        Assert.True(await TestEnvironment.WaitUntil(() => second.DownloadedBytes > 500_000, 20));
+        for (var i = 0; i < 21; i++) { store.TogglePause(second); await Task.Delay(30); }
+        var paused = await TestEnvironment.WaitUntil(() => second.Status.Kind == StatusKind.Paused, 10);
+        var partial = Path.Combine(TestEnvironment.Downloads, name2);
+        await Task.Delay(1000);
+        long Size() => File.Exists(partial) ? new FileInfo(partial).Length : 0;
+        var (bytesThen, sizeThen) = (second.DownloadedBytes, Size());
+        await Task.Delay(4000);
+        var grew = second.DownloadedBytes != bytesThen || Size() != sizeThen;
+        Record(new() { ["id"] = "rapid-pause-resume", ["evenOK"] = evenOk, ["oddStatus"] = second.Status.Kind.ToString(), ["oddKeptDownloading"] = grew });
+        Assert.True(item.IsCompleted, item.Status.Message);
+        Assert.True(evenOk, "file damaged or incomplete");
+        Assert.True(paused, $"{second.Status.Kind}");
+        Assert.False(grew, "a paused download keeps downloading");
+        store.TogglePause(second);
+        Assert.True(await TestEnvironment.WaitUntil(() => second.IsCompleted || second.IsFailed, 60));
+        Assert.Equal(await SharedServer.ExpectedHash(size, "u"), Hash(partial));
+    });
+}
