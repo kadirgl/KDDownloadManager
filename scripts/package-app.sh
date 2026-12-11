@@ -175,6 +175,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 plutil -lint "$APP/Contents/Info.plist" >/dev/null
+# Gömülü araçlar Info.plist'teki en düşük macOS'tan yenisini istemesin (Homebrew şişeleri bu Mac'in sürümüne göre).
+scripts/check-min-os.sh "$APP" || fail "Gömülü araçlar desteklenen en eski macOS'ta çalışmaz (KDDM-M-004)"
 
 if [[ "$SIGN_IDENTITY" == "-" ]]; then
     echo "→ İmzalanıyor (ad-hoc; Developer ID sertifikası yok)…"
