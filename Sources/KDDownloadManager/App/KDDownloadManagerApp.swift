@@ -93,6 +93,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         launchURLs = nil
         #if DEBUG
         DebugPanel.runIfRequested { statusController.open() }
+        // Performans ölçümleri (QA Faz 6): paneli açık başlat; KD_DEMO'nun aksine liste ve köprü normal çalışır.
+        // KD_OPEN_PANEL=completed: Tamamlanan sekmesinde.
+        if let panel = ProcessInfo.processInfo.environment["KD_OPEN_PANEL"] {
+            if panel == "completed" { store.tab = .completed }
+            Task {
+                try? await Task.sleep(for: .seconds(0.6))
+                statusController.open()
+                if ProcessInfo.processInfo.environment["KD_PERF_SCROLL"] != nil {
+                    try? await Task.sleep(for: .seconds(2))
+                    // Eklenen indirmeler İnenler sekmesine geçirir; ölçülecek sekmeye dön.
+                    if panel == "completed" { store.tab = .completed }
+                    try? await Task.sleep(for: .seconds(0.5))
+                    DebugScroll.run()
+                }
+            }
+        }
         DebugSnapshot.runIfRequested()
         DebugEngineTest.runIfRequested()
         DebugPersistenceTest.runIfRequested()
