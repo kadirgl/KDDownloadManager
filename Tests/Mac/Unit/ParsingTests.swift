@@ -132,6 +132,14 @@ struct ErrorTextTests {
         #expect(ErrorText.aria2(code: "1", message: "No space left on device", remaining: 2_048)
                 .hasPrefix("Diskte yer kalmadı · "))
         #expect(ErrorText.aria2(code: "999", message: "bilinmeyen", remaining: nil) == "bilinmeyen")
+        // QA Faz 3: aria2'nin İngilizce mesajları kullanıcıya gitmez; sertifika hatası yeniden denenmez.
+        for tls in ["SSL/TLS handshake failure: Invalid certificate chain",
+                    "SSL/TLS handshake failure: Error: Sertifika zinciri güvenilmeyen bir yetkili tarafından verildi. (80090325)"] {
+            #expect(ErrorText.aria2(code: "1", message: tls, remaining: nil).contains("sertifika"))
+            #expect(ErrorText.isCertificateError(tls))
+        }
+        #expect(!ErrorText.isCertificateError("No URI available."))
+        #expect(ErrorText.aria2(code: "1", message: "No URI available.", remaining: nil).hasPrefix("Sunucuyla bağlantı"))
         #expect(ErrorText.aria2(code: nil, message: nil, remaining: nil) == "İndirme başarısız")
     }
 

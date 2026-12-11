@@ -10,6 +10,9 @@ enum ErrorText {
             || message.localizedCaseInsensitiveContains("not enough disk space") {
             return diskFull(remaining: remaining)
         }
+        if isCertificateError(message) {
+            return String(localized: "Sunucunun güvenlik sertifikası geçersiz ya da güvenilmiyor; indirme güvenli değil")
+        }
         if let status = httpStatus(in: message) {
             return http(status)
         }
@@ -28,8 +31,17 @@ enum ErrorText {
         case "26", "27": return String(localized: "Torrent dosyası ya da magnet linki bozuk")
         case "29": return String(localized: "Sunucu şu an çok yoğun; biraz sonra tekrar deneyin")
         case "32": return String(localized: "Dosya doğrulanamadı (sağlama toplamı tutmuyor)")
-        default: return message.isEmpty ? String(localized: "İndirme başarısız") : message
+        default:
+            // aria2'nin bütün denemeler bitince verdiği İngilizce özet; bağlantı sürekli kesildiğinde geliyor.
+            if message.contains("No URI available") { return String(localized: "Sunucuyla bağlantı tekrar tekrar koptu; biraz sonra yeniden deneyin") }
+            return message.isEmpty ? String(localized: "İndirme başarısız") : message
         }
+    }
+
+    /// TLS doğrulaması başarısız (kendinden imzalı, süresi dolmuş, güvenilmeyen sertifika). Beklemekle düzelmez;
+    /// yeniden denenmez. aria2 macOS'ta "Invalid certificate chain", Windows'ta "SSL/TLS handshake failure: … (80090325)".
+    static func isCertificateError(_ message: String) -> Bool {
+        message.contains("SSL/TLS handshake") || message.localizedCaseInsensitiveContains("certificate")
     }
 
     /// yt-dlp'nin son "ERROR:" satırı.

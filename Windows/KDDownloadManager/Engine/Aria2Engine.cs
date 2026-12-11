@@ -333,7 +333,7 @@ public sealed partial class Aria2Engine : IDownloadEngine
         var attempt = autoRetries.GetValueOrDefault(item.Id);
         if (item.Source != DownloadSource.Direct || attempt >= RetryDelays.Length
             || !(ConnectionErrorCodes.Contains(code) || message.Contains("No URI available"))
-            || IsPermanentHttpError(message)) return false;
+            || IsPermanentHttpError(message) || ErrorText.IsCertificateError(message)) return false;
         autoRetries[item.Id] = attempt + 1;
         singleConnection.Add(item.Id);
         if (gids.Remove(item.Id, out var old)) Send("aria2.removeDownloadResult", old);

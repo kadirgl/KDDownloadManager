@@ -98,6 +98,8 @@
  "Açık": "Light",
  "Açılan pencerede “Uzantı ekle”yi onayla": "Confirm “Add extension” in the dialog that opens",
  "Ağ bağlantısı koptu": "The network connection was lost",
+ "Sunucunun güvenlik sertifikası geçersiz ya da güvenilmiyor; indirme güvenli değil": "The server's security certificate is invalid or untrusted; the download is not secure",
+ "Sunucuyla bağlantı tekrar tekrar koptu; biraz sonra yeniden deneyin": "The connection to the server kept dropping; try again later",
  "Aşağıdaki düğme %@'da açar": "The button below opens it in %@",
  "Bağlantı": "Link",
  "Bağlantı denetlenemedi; indirme yine de denenebilir.": "Couldn't check the link; you can still try downloading.",

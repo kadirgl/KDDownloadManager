@@ -251,6 +251,15 @@ public class FormatTests
         Assert.Equal("Dosya sunucuda bulunamadı (404)", ErrorText.Aria2("3", "x", null));
         Assert.Contains("403", ErrorText.Aria2("22", "Response status is not successful. status=403", null));
         Assert.Equal("Diskte yer kalmadı", ErrorText.Aria2("9", null, null));
+        // QA phase 3: aria2's English messages do not reach the user; a certificate error is not retried.
+        foreach (var tls in new[] { "SSL/TLS handshake failure: Invalid certificate chain",
+                     "SSL/TLS handshake failure: Error: Sertifika zinciri güvenilmeyen bir yetkili tarafından verildi. (80090325)" })
+        {
+            Assert.Contains("sertifika", ErrorText.Aria2("1", tls, null));
+            Assert.True(ErrorText.IsCertificateError(tls));
+        }
+        Assert.False(ErrorText.IsCertificateError("No URI available."));
+        Assert.StartsWith("Sunucuyla bağlantı", ErrorText.Aria2("1", "No URI available.", null));
         Assert.StartsWith("Diskte yer kalmadı · ", ErrorText.Aria2("1", "not enough disk space", 2_048));
         Assert.Equal("bilinmeyen", ErrorText.Aria2("999", "bilinmeyen", null));
         Assert.Equal("Video gizli; yalnızca sahibi izleyebilir", ErrorText.YtDlp("ERROR: [youtube] x: Private video. Sign in", 1));

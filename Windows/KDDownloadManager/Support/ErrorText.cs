@@ -11,6 +11,7 @@ public static partial class ErrorText
         if (code == "9" || message.Contains("No space left", StringComparison.OrdinalIgnoreCase)
             || message.Contains("not enough disk space", StringComparison.OrdinalIgnoreCase))
             return DiskFull(remaining);
+        if (IsCertificateError(message)) return L.T("Sunucunun güvenlik sertifikası geçersiz ya da güvenilmiyor; indirme güvenli değil");
         if (HttpStatus(message) is { } status) return Http(status);
         return code switch
         {
@@ -28,9 +29,16 @@ public static partial class ErrorText
             "26" or "27" => L.T("Torrent dosyası ya da magnet linki bozuk"),
             "29" => L.T("Sunucu şu an çok yoğun; biraz sonra tekrar deneyin"),
             "32" => L.T("Dosya doğrulanamadı (sağlama toplamı tutmuyor)"),
+            // aria2's English summary once every try is used up; comes when the connection keeps dropping.
+            _ when message.Contains("No URI available") => L.T("Sunucuyla bağlantı tekrar tekrar koptu; biraz sonra yeniden deneyin"),
             _ => message.Length == 0 ? L.T("İndirme başarısız") : message,
         };
     }
+
+    /// <summary>TLS validation failed (self-signed, expired, untrusted certificate). Waiting does not fix it; not
+    /// retried. aria2 says "Invalid certificate chain" on macOS, "SSL/TLS handshake failure: … (80090325)" here.</summary>
+    public static bool IsCertificateError(string message) =>
+        message.Contains("SSL/TLS handshake") || message.Contains("certificate", StringComparison.OrdinalIgnoreCase);
 
     public static string YtDlp(string? message, int exitCode)
     {

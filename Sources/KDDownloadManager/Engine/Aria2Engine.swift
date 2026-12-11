@@ -370,7 +370,7 @@ final class Aria2Engine: DownloadEngine {
         let attempt = autoRetries[item.id, default: 0]
         guard item.source == .direct, attempt < Self.retryDelays.count,
               Self.connectionErrorCodes.contains(code) || message.contains("No URI available"),
-              !Self.isPermanentHTTPError(message) else { return false }
+              !Self.isPermanentHTTPError(message), !ErrorText.isCertificateError(message) else { return false }
         autoRetries[item.id] = attempt + 1
         singleConnection.insert(item.id)
         if let old = gids.removeValue(forKey: item.id) {
