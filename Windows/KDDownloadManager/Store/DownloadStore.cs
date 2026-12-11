@@ -683,9 +683,21 @@ public sealed class DownloadStore : INotifyPropertyChanged
     public static string SanitizedFileName(string name)
     {
         var cleaned = new string(name.Select(c => Invalid.Contains(c) || char.IsControl(c) ? '-' : c).ToArray()).Trim().Trim('.').Trim();
-        var reserved = new[] { "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "LPT1", "LPT2", "LPT3" };
-        if (reserved.Contains(Path.GetFileNameWithoutExtension(cleaned).ToUpperInvariant())) cleaned = "_" + cleaned;
+        if (IsReservedDeviceName(cleaned)) cleaned = "_" + cleaned;
         return LimitedFileName(cleaned);
+    }
+
+    /// <summary>Device names Windows opens instead of a file: CON, PRN, AUX, NUL, CONIN$, CONOUT$, COM1-9, LPT1-9 and
+    /// the superscript ¹²³ forms, with any extension ("nul.tar.gz") and trailing spaces ("aux .mp4").</summary>
+    static readonly HashSet<string> ReservedDeviceNames = new(
+        new[] { "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$" }
+            .Concat(new[] { "COM", "LPT" }.SelectMany(port => "123456789\u00B9\u00B2\u00B3".Select(digit => port + digit))),
+        StringComparer.OrdinalIgnoreCase);
+
+    public static bool IsReservedDeviceName(string name)
+    {
+        var dot = name.IndexOf('.');
+        return ReservedDeviceNames.Contains((dot < 0 ? name : name[..dot]).TrimEnd(' '));
     }
 
     /// <summary>Leaves room for ".aria2"/".part" and the folder path (MAX_PATH); keeps the extension.</summary>

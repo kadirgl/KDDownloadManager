@@ -138,6 +138,29 @@ public class FileNameTests
         Assert.Equal("_nul", DownloadStore.SanitizedFileName("nul"));
     }
 
+    /// <summary>QA SA-03: COM5-9, LPT4-9 and the superscript forms were missing, and only the last extension was
+    /// dropped ("con.tar.gz" passed). Windows opens the device instead of a file for all of these.</summary>
+    [Theory]
+    [InlineData("con.tar.gz", "_con.tar.gz")]
+    [InlineData("nul.part.mp4", "_nul.part.mp4")]
+    [InlineData("COM5.txt", "_COM5.txt")]
+    [InlineData("com9", "_com9")]
+    [InlineData("LPT4.log", "_LPT4.log")]
+    [InlineData("lpt9.zip", "_lpt9.zip")]
+    [InlineData("COM\u00B9.txt", "_COM\u00B9.txt")]
+    [InlineData("LPT\u00B3", "_LPT\u00B3")]
+    [InlineData("CONIN$", "_CONIN$")]
+    [InlineData("conout$.txt", "_conout$.txt")]
+    [InlineData("aux .mp4", "_aux .mp4")]
+    // Not reserved: longer words, numbers outside 1-9.
+    [InlineData("console.mp4", "console.mp4")]
+    [InlineData("COM10.txt", "COM10.txt")]
+    [InlineData("COM0.txt", "COM0.txt")]
+    [InlineData("icon.png", "icon.png")]
+    [InlineData("auxiliary.pdf", "auxiliary.pdf")]
+    public void ReservedDeviceNames(string name, string expected) =>
+        Assert.Equal(expected, DownloadStore.SanitizedFileName(name));
+
     [Fact]
     public void Limit()
     {
