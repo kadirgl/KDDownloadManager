@@ -23,6 +23,9 @@
 | Takılan sunucu | İkisi de 60 sn'de fark ediyor |
 | Dosya adında yön / sıfır genişlikli işaretler | İkisi de temizliyor (KDDM-W-002 ile Windows Mac'e uyduruldu) |
 | Listeden kaldırılmış indirmeye gelen duraklat/devam | İkisi de yok sayıyor (KDDM-S-002) |
+| aria2 seçenekleri | Aynı (`ConsistencyTests.aria2Options`) |
+| Tek kopya | Mac `SingleInstance` (KDDM-M-001), Windows `AppInstance` |
+| 50 indirme, hızlı duraklat/devam, zorla sonlandırma, bozuk liste | Aynı sonuç (Faz 5) |
 
 ## Farklı davranan
 
@@ -30,7 +33,7 @@
 | --- | --- | --- | --- | --- |
 | P-1 | "Farklı kaydet" ile seçilen klasör yazılamıyor | Seçimi sessizce yok sayıp indirme klasörüne kaydediyor (`browserSaveLocation`) | "Dosya diske yazılamadı (klasör izni ya da disk sorunu)" hatası | **Karar gerekiyor.** Mac'te dosya kaybolmuyor ama kullanıcı nereye indiğini bilmiyor. Windows'ta kullanıcı haberdar ama indirme yok. Öneri: Windows gibi açık mesaj, ya da Mac gibi yedek klasör + "seçilen klasöre yazılamadı, İndirilenler'e kaydedildi" bildirimi; iki platformda aynısı. |
 | P-2 | Kısa gövde / istenmemiş gzip | 0 sn'de düşüyor | `short-body` 115 sn yeniden deneyip düşüyor | Küçük fark. Sonuç ve mesaj aynı. aria2'nin iki platformdaki hata kodu farkından geliyor olabilir. |
-| P-3 | aria2 kontrol dosyası kayıt aralığı | Belirtilmemiş (aria2 varsayılanı 60 sn) | `--auto-save-interval=10` | Çökmeden sonra kaldığı yerden devam ederken Mac'te en fazla 60 sn'lik ilerleme kaybolabilir. Faz 5/7'de çökme testinde ölçülecek. |
+| P-3 | aria2 kontrol dosyası kayıt aralığı | ~~Belirtilmemiş (60 sn)~~ → 10 sn | 10 sn | **Giderildi** (KDDM-M-002, Faz 5). Seçenekler artık testle eşit tutuluyor. |
 | P-4 | aria2 mimarisi | Yerel arm64 | ARM64 pakette `aria2c.exe` ve `qjs.exe` **x64** (emülasyon); yt-dlp ve ffmpeg ARM64 | Çalışıyor. Performans ve pil etkisi Faz 6'da ölçülecek. |
 | P-5 | Hız sınırı sapması (1 MiB/sn) | −6 … −10 % | −10 … −14 % | İkisi de aria2 kaynaklı (KDDM-S-009). |
 | P-6 | Büyük dosyanın diskte kapladığı yer | APFS: 10 GiB için birkaç saniyede ~3–4 GB | NTFS: 4 GiB için birkaç saniyede 2,7 GB | Dosya sistemi farkı; veri kaybı yok. |

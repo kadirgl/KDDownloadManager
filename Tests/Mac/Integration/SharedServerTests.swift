@@ -27,7 +27,10 @@ enum SharedServer {
         struct List: Decodable { let scenarios: [Scenario] }
         let file = TestEnvironment.repository.appendingPathComponent("Tests/Server/scenarios.json")
         guard let data = try? Data(contentsOf: file) else { return [] }
-        return (try? JSONDecoder().decode(List.self, from: data).scenarios) ?? []
+        let all = (try? JSONDecoder().decode(List.self, from: data).scenarios) ?? []
+        // KD_SCENARIO="drop-always,cd-utf8": yalnızca bunlar (bir senaryoyu tekrarlamak için).
+        let only = Set((ProcessInfo.processInfo.environment["KD_SCENARIO"] ?? "").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) })
+        return only.isEmpty ? all : all.filter { only.contains($0.id) }
     }()
 
     static func resolve(_ template: String) -> String {

@@ -36,8 +36,11 @@ public static class SharedServer
     {
         var path = Path.Combine(TestEnvironment.Repository, "Tests", "Server", "scenarios.json");
         var list = JsonNode.Parse(File.ReadAllText(path))!["scenarios"]!.AsArray();
+        // KD_SCENARIO="drop-always,cd-utf8": only these (to repeat one scenario).
+        var only = Environment.GetEnvironmentVariable("KD_SCENARIO")?.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         return list.Select(n => new Scenario((string)n!["id"]!, (string)n["url"]!, (string)n["expect"]!, (string)n["name"]!,
-            (long?)n["size"], (string?)n["seed"], (string?)n["message"], (int?)n["maxSeconds"])).ToList();
+            (long?)n["size"], (string?)n["seed"], (string?)n["message"], (int?)n["maxSeconds"]))
+            .Where(s => only is not { Length: > 0 } || only.Contains(s.Id)).ToList();
     }
 
     public static string Resolve(string template) => template
@@ -97,6 +100,7 @@ public class SharedServerTests(ITestOutputHelper output)
             ["id"] = scenario.Id, ["expect"] = scenario.Expect, ["ended"] = ended, ["status"] = status, ["seconds"] = seconds,
             ["file"] = item.Destination is { } d ? Path.GetFileName(d) : item.FileName, ["message"] = item.Status.Message,
             ["hashMatches"] = hashMatches,
+            ["bytesOnDisk"] = item.Destination is { } on && File.Exists(on) ? new FileInfo(on).Length : null,
         };
         SharedServer.Record(fields);
         store.Cancel(item);

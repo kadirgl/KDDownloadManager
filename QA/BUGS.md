@@ -30,9 +30,14 @@
 | KDDM-S-010 | P2 | Güvenlik / yol aşımı | Eklentiden/sunucudan gelen ".." adı satırda temizlenmiyor; yarım dosya temizliği klasör silebilirdi | Mac + Windows | Düzeltildi, doğrulandı (Faz 4) |
 | KDDM-S-011 | P3 | Güvenlik / yol aşımı | Magnet'in `dn=../../.zshrc`'si ve adresteki `%2F` satır adında klasör dışını gösteriyor | Mac + Windows | Düzeltildi, doğrulandı (Faz 4) |
 | KDDM-W-004 | P3 | Güvenlik / DLL | Yardımcı araçlar uygulamanın o anki klasöründe (İndirilenler olabilir) başlatılıyor | Windows | Düzeltildi, doğrulandı (Faz 4) |
+| KDDM-M-001 | P2 | Eşzamanlılık / veri | Mac'te iki kopya aynı anda açılabiliyor; ikisi aynı dosyayı indiriyor, birine eklenen indirme listeden kayboluyor | Mac | Düzeltildi, doğrulandı (Faz 5) |
+| KDDM-M-002 | P3 | Çökme / devam | Mac'te aria2 ilerlemeyi 60 sn'de bir kaydediyor; çökmede inmiş kısım kayboluyor (39 MB → baştan) | Mac | Düzeltildi, doğrulandı (Faz 5) |
+| KDDM-M-003 | P3 | Dosya sistemi | Faz 4 düzeltmesinin (isPlainFile) gerilemesi: bağlantı olan klasörde yarım dosya temizliği atlanıyor | Mac | Düzeltildi, doğrulandı (Faz 5) |
+| KDDM-S-012 | P3 | İptal | Birleştirmenin sonunda iptal edilen videonun tam dosyası klasörde kalıyor (satırı yok) | Mac (+ Windows aynı akış) | Düzeltildi, doğrulandı (Faz 5) |
+| KDDM-W-005 | P3 | İptal / disk | İptalden sonra yt-dlp'nin geçici klasörü bazen silinemiyor, bir sonraki açılışa kadar kalıyor | Windows | Düzeltildi, doğrulandı (Faz 5) |
 | KDDM-S-009 | P3 | Hız sınırı | İndirmeye özel hız sınırı hedefin %6–14 altında kalıyor (hedef ±%10) | Mac + Windows | Açık (gözlem, aria2) |
 
-**Dağılım:** P0: 0 · P1: 3 · P2: 7 · P3: 5. Açık: 2 (KDDM-S-004, KDDM-S-009).
+**Dağılım:** P0: 0 · P1: 3 · P2: 8 · P3: 9. Açık: 2 (KDDM-S-004, KDDM-S-009).
 
 ---
 
@@ -342,6 +347,97 @@
 - aria2'nin RPC anahtarı süreç argümanında; aynı kullanıcının süreçleri `ps` ile görebilir.
 - Köprüye aynı bilgisayardaki herhangi bir süreç Origin başlığını taklit ederek istek atabilir.
 - İkisi de aynı kullanıcı haklarıyla çalışan bir saldırgan gerektiriyor; o saldırgan zaten dosyalara doğrudan erişebiliyor.
+
+---
+
+# Faz 5: eşzamanlılık ve stres
+
+## KDDM-M-001: Mac'te iki kopya aynı anda çalışıyor
+
+- **Platform:** Mac. Windows'ta `AppInstance` ile tek kopya var; doğrulandı, aşağıda.
+- **Önem:** P2 (listeden kayıp; aynı dosyaya iki indirici).
+- **Nasıl olur:** macOS, farklı yerdeki aynı uygulamayı ayrıca başlatıyor. Örneğin Uygulamalar'daki kopya açıkken DMG'deki ("taşıma"yı reddedince) ya da İndirilenler'deki kopya açılırsa.
+- **Tekrar üretme:**
+  - İki debug kopyası aynı listeyle açıldı; listede inen bir dosya vardı.
+  - İki aria2 aynı dosyayı aynı anda indirdi. İçerik tuttu, çünkü aynı veri yazılıyordu.
+  - Birinci kopyaya köprüyle eklenen `kd-two-b.bin` indi ama listeden kayboldu: ikinci kopya listeyi kendi bildiğiyle kaydetti.
+- **Kök neden:** Mac'te tek kopya denetimi yoktu.
+- **Düzeltme:**
+  - `App/SingleInstance.swift`: açılışta aynı kimlikli başka bir kopya varsa bu kopya listeyi hiç yüklemez.
+  - Açılışta gelen linkleri (magnet, .torrent) açık kopyaya `NSWorkspace.open(_:withApplicationAt:)` ile iletir ve 1 sn sonra kapanır. Bazı linkler `didFinishLaunching`'den sonra geliyor; ilk denemede magnet kayboldu, bekleme bunun için eklendi.
+  - Kurulum diskindeki "Uygulamalar'a taşı" önerisi önce çalışır.
+  - Commit `27aa7fb`.
+- **Doğrulama:** Aynı kimlikli (`com.kdqa.single`) iki test paketi kullanıldı. İkincisi 1 sn'de kapandı; onunla açılan .torrent ve magnet birincinin listesine düştü.
+- **Test:** `singleInstance` (karar mantığı).
+- **Windows:** `Tests/Server/win-single-instance.ps1` VM'de etkileşimli oturumda çalıştırıldı. İkinci kopya magnet'i açık kopyaya iletip kapandı. Betik test satırını silip uygulamayı yeniden açıyor.
+
+## KDDM-M-002: Mac'te çökmede indirme ilerlemesi kayboluyor
+
+- **Platform:** Mac.
+- **Önem:** P3. Veri bozulmuyor, yalnızca yeniden indiriliyor.
+- **Tekrar üretme:** Uygulama ile aria2c aynı anda `kill -9` ile öldürüldü (elektrik kesintisi, zorla sonlandırma). 60 MB'lık dosyanın 39 MB'ı inmişti; yeniden açılınca indirme baştan başladı.
+- **Kök neden:** Mac'te `--auto-save-interval` yoktu (aria2 varsayılanı 60 sn); Windows'ta 10 sn. Kontrol dosyasında ilerleme yazılmamıştı.
+- **Düzeltme:** `--auto-save-interval=10`. Commit `1e58232`. Aynı deneme kaldığı yerden (~20 MB) sürdü, SHA-256 doğru.
+- **Test:** `ConsistencyTests.aria2Options`: aria2'ye verilen seçenekler iki platformda aynı olmalı (kaynak koddan okunuyor).
+
+## KDDM-M-003: Faz 4 düzeltmesinin gerilemesi (isPlainFile)
+
+- **Platform:** Mac.
+- **Önem:** P3.
+- **Nasıl bulundu:** Thread Sanitizer koşusunda (`KD_TEST_ROOT` `/private/tmp` altında).
+- **Sorun:**
+  - `isPlainFile` klasörleri URL eşitliğiyle karşılaştırıyordu.
+  - `standardizedFileURL`, `/private/tmp` → `/tmp` dönüşümünü yalnızca var olan yolda yapıyor; klasör var, yarım dosya yok, eşit çıkmıyordu.
+  - İndirme klasörü bir sembolik bağlantıysa kapanırken yarım dosya temizliği atlanıyordu.
+- **Düzeltme:** Yollar bağlantıları çözülerek karşılaştırılıyor. Commit `7fb807c`.
+- **Test:** `cleanupNeverTouchesFolders` (bağlantı üzerinden klasör); iki kök klasörle de geçiyor.
+
+## KDDM-S-012: Birleştirmenin sonunda iptal edilen videonun dosyası kalıyor
+
+- **Platform:** Mac'te tekrar üretildi. Windows'ta akış aynı, düzeltme iki tarafta. Windows'ta düzeltme öncesi hali ayrıca denenmedi.
+- **Önem:** P3. Dosya tam, bozuk değil.
+- **Tekrar üretme:**
+  1. ~140 MB'lık HLS (ayrı görüntü ve ses) indirilir.
+  2. Birleştiren ffmpeg görülünce iptal edilir.
+  - Mac'te 7 denemenin 6'sında tam `.mp4` indirme klasöründe kaldı; satırı yok.
+- **Kök neden:**
+  - ffmpeg birleştirmeyi bitirip yt-dlp dosyayı taşıdıktan hemen sonra gelen iptal, uygulama `KDFILE` satırını okumadan geliyordu.
+  - Uygulama hâlâ "işleniyor" diyordu. İptal yalnızca geçici klasörü siliyordu.
+- **Düzeltme:**
+  - Durdurulan sürecin çıktısındaki `KDFILE` iptalden sonra da okunuyor.
+  - İptal edilen indirmenin taşınmış dosyası Çöp Sepeti'ne gidiyor (geri alınabilir).
+  - Commit `9b9d6e6`.
+- **Test:** `MergeCancelTests` (iki platform). Mac 5/5, Windows VM 5/5; iptal anında ffmpeg birleştiriyordu.
+
+## KDDM-W-005: İptalden sonra yt-dlp'nin geçici klasörü kalıyor
+
+- **Platform:** Windows.
+- **Önem:** P3. Bir sonraki açılıştaki temizlik siliyor; o zamana kadar parçalarla yüzlerce MB yer tutabilir.
+- **Tekrar üretme:** Birleştirme sırasında iptal testinde, 3 denemenin 1'inde klasör 20 sn sonra da duruyordu.
+- **Kök neden:**
+  - Öldürülen yt-dlp/ffmpeg ya da yeni dosyayı tarayan Defender, dosyayı bir an daha açık tutuyor.
+  - `Directory.Delete` başarısız oluyor ve hata yutuluyordu.
+- **Düzeltme:** Silme arka planda 0,25–8 sn arayla yeniden deneniyor. Commit `8bc8a21`. Sonrasında 5/5 klasör 0,1 sn'de silindi.
+- **Mac:** Sorun yok (POSIX silme).
+
+## Faz 5: hata olmadığı doğrulananlar
+
+| Senaryo | Mac | Windows (VM) |
+| --- | --- | --- |
+| 50 eşzamanlı indirme | 28 sn, 50/50 SHA-256 doğru, aynı anda en fazla 3 | 32 sn, 50/50, en fazla 3 |
+| Duraklat/devam'a 30 ms arayla 20 kez (çift) | Bitti, SHA-256 doğru | Aynı |
+| 21 kez (tek) | Duraklatılmış kaldı, arkada inmedi (5 sn izlendi) | Aynı |
+| Uygulama `kill -9` / `Stop-Process -Force`, yeniden açılış | aria2 `--stop-with-process` ile kapandı; kaldığı yerden (14 MB) sürdü, SHA-256 doğru | aria2 iş nesnesiyle hemen kapandı; 15,2 MB → 16,2 MB'tan sürdü, SHA-256 doğru (`win-crash-probe.ps1`) |
+| Uygulama + aria2 birlikte öldürüldü | Düzeltmeden sonra kaldığı yerden (KDDM-M-002) | `--auto-save-interval=10` zaten vardı |
+| Liste dosyası yarım / 0 bayt / çöp | Açılıyor, yedek (`bozuk-…json`) alınıyor, ilk kayıt yedeği silmiyor | Aynı |
+| Liste yazımı | `Data.write(.atomic)` | Geçici dosya + `File.Move` (atomik) |
+| İki kopya | Düzeltildi (KDDM-M-001) | `AppInstance` yönlendirmesi çalışıyor |
+| Birleştirme sırasında iptal | ffmpeg ve geçici dosya kalmıyor; dosya Çöp Sepeti'ne (KDDM-S-012) | Aynı (KDDM-W-005) |
+| Thread Sanitizer / Address Sanitizer | Aşağıda | — (.NET'te karşılığı yok) |
+
+**Yapılmayanlar:**
+- **Windows'u indirme sürerken yeniden başlatma (`shutdown /r`):** VM'i yeniden başlatır ve etkileşimli oturumda uygulama gerekir. Önce snapshot alınmalı; kullanıcı onayı bekliyor.
+- **Normal "Çık" (Mac):** Ayrıca denenmedi; `kill -9` daha zor durum ve geçti. Kapanışta liste kaydediliyor, aria2'ye SIGTERM gidiyor (kod incelendi).
 
 ---
 

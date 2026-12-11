@@ -19,7 +19,7 @@
     { "id": "status-500", "url": "{http}/status/500/kd-500.bin", "expect": "fail", "name": "kd-500.bin", "message": "(500)" },
     { "id": "status-503", "url": "{http}/status/503/kd-503.bin", "expect": "fail", "name": "kd-503.bin", "message": "(503)" },
     { "id": "drop-once", "url": "{http}/dropone/kd-dropone.bin?size=6000000", "expect": "complete", "name": "kd-dropone.bin", "size": 6000000 },
-    { "id": "drop-always", "url": "{http}/dropall/kd-dropall.bin", "expect": "fail", "name": "kd-dropall.bin", "message": "bağlantı" },
+    { "id": "drop-always", "url": "{http}/dropall/kd-dropall.bin", "expect": "fail", "name": "kd-dropall.bin", "size": 3000000, "message": "bağlantı" },
     { "id": "short-body", "url": "{http}/shortbody/kd-shortbody.bin", "expect": "fail", "name": "kd-shortbody.bin" },
     { "id": "gzip-wrong-length", "url": "{http}/gzipwrong/kd-gzip.bin", "expect": "fail", "name": "kd-gzip.bin" },
     { "id": "zero-bytes", "url": "{http}/zero/kd-zero.bin", "expect": "complete", "name": "kd-zero.bin", "size": 0 },

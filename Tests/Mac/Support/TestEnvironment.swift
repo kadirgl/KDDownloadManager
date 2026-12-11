@@ -8,7 +8,8 @@ import Testing
 enum TestEnvironment {
     /// Bu test çalıştırmasının kök klasörü; `scripts/test.sh` bitince siler.
     static let root: URL = {
-        let base = ProcessInfo.processInfo.environment["KD_TEST_ROOT"].map { URL(fileURLWithPath: $0) }
+        // Boş değer verilmemiş sayılır: URL(fileURLWithPath: "") çalışma klasörü olur, testler deponun köküne yazardı.
+        let base = ProcessInfo.processInfo.environment["KD_TEST_ROOT"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0) }
             ?? FileManager.default.temporaryDirectory.appendingPathComponent("KDDownloadManagerTests-\(getpid())")
         try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
         return base
