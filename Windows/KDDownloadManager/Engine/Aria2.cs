@@ -83,7 +83,9 @@ public sealed class Aria2Daemon
         [
             "--enable-rpc", "--rpc-listen-all=false", $"--rpc-listen-port={port}", $"--rpc-secret={secret}",
             $"--stop-with-process={Environment.ProcessId}",
-            "--continue=true",
+            // No "--continue=true": it took a same-name file without a control file (.aria2) for a partial
+            // download and overwrote the user's old file. Resuming works through the .aria2 file anyway; for a
+            // same-name file aria2 saves the new one as "name.1.ext".
             "--max-connection-per-server=8", "--split=8", "--min-split-size=1M",
             // Pre-allocating on NTFS is quick with falloc-less "prealloc"; none keeps it simple and sparse.
             "--file-allocation=none",

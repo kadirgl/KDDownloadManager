@@ -53,7 +53,7 @@ public sealed partial class Aria2Engine : IDownloadEngine
         autoRetries.Remove(item.Id);
         if (item.Status.Kind != StatusKind.Paused || !gids.TryGetValue(item.Id, out var gid))
         {
-            // Failed or left from an earlier session: add again; --continue and the .aria2 file resume it.
+            // Failed or left from an earlier session: add again; the .aria2 control file resumes it.
             if (gids.Remove(item.Id, out var old)) Send("aria2.removeDownloadResult", old);
             Add(item);
             return;

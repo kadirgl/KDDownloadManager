@@ -83,7 +83,7 @@ final class Aria2Engine: DownloadEngine {
         autoRetries[item.id] = nil
         guard item.status == .paused, let gid = gids[item.id] else {
             // Hata almış ya da önceki oturumdan kalmış: yeniden ekle;
-            // --continue ve .aria2 kontrol dosyası sayesinde kaldığı yerden devam eder.
+            // .aria2 kontrol dosyası sayesinde kaldığı yerden devam eder.
             if let old = gids.removeValue(forKey: item.id) {
                 send("aria2.removeDownloadResult", [.string(old)])
             }

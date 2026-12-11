@@ -23,7 +23,9 @@ final class Aria2Daemon {
             "--rpc-secret=\(secret)",
             // Uygulama kapanınca (çökse bile) aria2c de kapansın.
             "--stop-with-process=\(ProcessInfo.processInfo.processIdentifier)",
-            "--continue=true",
+            // "--continue=true" yok: kontrol dosyası (.aria2) olmayan aynı adlı dosyayı yarım indirme sanıp
+            // kullanıcının eski dosyasının üzerine yazıyordu. Kaldığı yerden devam .aria2 dosyasıyla zaten oluyor;
+            // aynı adlı dosya varsa aria2 yenisini "ad.1.uzantı" diye kaydeder.
             // 16 bağlantı bazı sunucularda IP'nin geçici olarak engellenmesine yol açıyor.
             "--max-connection-per-server=8",
             "--split=8",
