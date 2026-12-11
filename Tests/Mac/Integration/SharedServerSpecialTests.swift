@@ -121,7 +121,9 @@ struct SharedServerSpecialTests {
         try await Task.sleep(for: .seconds(20))
         let rate = Double(item.downloadedBytes - startBytes) / Date().timeIntervalSince(startTime)
         SharedServer.record(["id": "speed-limit", "limit": limit, "measured": Int(rate)])
-        #expect(abs(rate - Double(limit)) / Double(limit) <= 0.15, "Ölçülen \(Int(rate)) B/sn, sınır \(limit)")
+        // Sınırın üstü uygulamanın hatası; altı yüklü bir test makinesinden de olabilir (QA Faz 5: iki tam koşu aynı
+        // sunucuyu paylaşırken %83), bu yüzden alt pay daha geniş.
+        #expect(rate <= Double(limit) * 1.15 && rate >= Double(limit) * 0.70, "Ölçülen \(Int(rate)) B/sn, sınır \(limit)")
         store.cancel(item)
     }
 

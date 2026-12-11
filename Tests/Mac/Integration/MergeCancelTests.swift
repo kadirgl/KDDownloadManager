@@ -66,47 +66,53 @@ extension YtDlpProcessSuites {
                 server.route("/film/\(name)", .file(try Data(contentsOf: fixture.appendingPathComponent(name)), headers: ["Content-Type": type]))
             }
 
-            var request = DownloadRequest(url: server.url("/film/master.m3u8"))
-            request.video = true
-            request.saveAs = "Birlesme Testi"
-            let store = DownloadStore(engine: YtDlpEngine())
-            store.add([request])
-            let item = try #require(store.items.first)
-            let folder = item.folder
-            var sawProcessing = false
-            _ = await TestEnvironment.wait(timeout: 180, poll: 0.02) {
-                if item.status == .processing { sawProcessing = true }
-                return sawProcessing || item.status == .completed || item.isFailed
+            // İptalin ffmpeg'in çalıştığı ana denk gelmesi zamanlamaya bağlı (birleştirme yükte ~1 sn sürebiliyor):
+            // denk gelene kadar en fazla 3 kez. Temizlik her denemede denetlenir.
+            var mergingNow = 0
+            for attempt in 1...3 {
+                var request = DownloadRequest(url: server.url("/film/master.m3u8"))
+                request.video = true
+                request.saveAs = "Birlesme Testi"
+                let store = DownloadStore(engine: YtDlpEngine())
+                store.add([request])
+                let item = try #require(store.items.first)
+                let folder = item.folder
+                var sawProcessing = false
+                _ = await TestEnvironment.wait(timeout: 180, poll: 0.02) {
+                    if item.status == .processing { sawProcessing = true }
+                    return sawProcessing || item.status == .completed || item.isFailed
+                }
+                // "İşleniyor" yt-dlp birleştirmeyi duyurunca geliyor; ffmpeg'in başlaması beklenir.
+                _ = await TestEnvironment.wait(timeout: 5, poll: 0.03) { !Self.ffmpegProcesses(mentioning: "Birlesme").isEmpty }
+                mergingNow = Self.ffmpegProcesses(mentioning: "Birlesme").count
+                store.cancel(item)
+                // İndirme klasörü ve önbellek öteki testlerle ortak: yalnızca bu indirmenin dosyalarına bakılır.
+                func ownFiles() -> [String] {
+                    ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).filter { $0.hasPrefix("Birlesme Testi") }
+                }
+                let caches = URL(fileURLWithPath: ProcessInfo.processInfo.environment["KD_SUPPORT_DIR"]!)
+                    .appendingPathComponent("Caches/KDDownloadManager/yt-dlp/\(item.id.uuidString)")
+                let cleaned = await TestEnvironment.wait(timeout: 10, poll: 0.2) {
+                    Self.ffmpegProcesses(mentioning: "Birlesme").isEmpty && ownFiles().isEmpty
+                }
+                _ = await TestEnvironment.wait(timeout: 10, poll: 0.2) { !FileManager.default.fileExists(atPath: caches.path) }
+                let left = ownFiles()
+                let temporary = FileManager.default.fileExists(atPath: caches.path)
+                    ? ((try? FileManager.default.contentsOfDirectory(atPath: caches.path)) ?? []) + ["(klasör)"] : []
+                let sizes = left.map { name -> String in
+                    let size = (try? FileManager.default.attributesOfItem(atPath: folder.appendingPathComponent(name).path)[.size] as? Int) ?? -1
+                    return "\(name)=\(size)"
+                }
+                let fixtureSize = ((try? FileManager.default.contentsOfDirectory(atPath: fixture.path)) ?? [])
+                    .compactMap { try? FileManager.default.attributesOfItem(atPath: fixture.appendingPathComponent($0).path)[.size] as? Int }.reduce(0, +)
+                print("QA merge-cancel #\(attempt): processing=\(sawProcessing) ffmpegAtCancel=\(mergingNow) left=\(sizes) fixture=\(fixtureSize) temp=\(temporary) status=\(item.status)")
+                #expect(sawProcessing, "birleştirme aşaması yakalanamadı (durum: \(item.status))")
+                #expect(cleaned, "iptalden sonra kalan: \(left) ffmpeg: \(Self.ffmpegProcesses(mentioning: "Birlesme"))")
+                #expect(temporary.isEmpty, "geçici klasör kaldı: \(temporary)")
+                #expect(store.items.isEmpty)
+                if mergingNow > 0 { break }
             }
-            // "İşleniyor" yt-dlp birleştirmeyi duyurunca geliyor; ffmpeg'in başlaması beklenir.
-            _ = await TestEnvironment.wait(timeout: 5, poll: 0.03) { !Self.ffmpegProcesses(mentioning: "Birlesme").isEmpty }
-            let mergingNow = Self.ffmpegProcesses(mentioning: "Birlesme").count
-            store.cancel(item)
-            // İndirme klasörü ve önbellek öteki testlerle ortak: yalnızca bu indirmenin dosyalarına bakılır.
-            func ownFiles() -> [String] {
-                ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).filter { $0.hasPrefix("Birlesme Testi") }
-            }
-            let caches = URL(fileURLWithPath: ProcessInfo.processInfo.environment["KD_SUPPORT_DIR"]!)
-                .appendingPathComponent("Caches/KDDownloadManager/yt-dlp/\(item.id.uuidString)")
-            let cleaned = await TestEnvironment.wait(timeout: 10, poll: 0.2) {
-                Self.ffmpegProcesses(mentioning: "Birlesme").isEmpty && ownFiles().isEmpty
-            }
-            _ = await TestEnvironment.wait(timeout: 10, poll: 0.2) { !FileManager.default.fileExists(atPath: caches.path) }
-            let left = ownFiles()
-            let temporary = FileManager.default.fileExists(atPath: caches.path)
-                ? ((try? FileManager.default.contentsOfDirectory(atPath: caches.path)) ?? []) + ["(klasör)"] : []
-            let sizes = left.map { name -> String in
-                let size = (try? FileManager.default.attributesOfItem(atPath: folder.appendingPathComponent(name).path)[.size] as? Int) ?? -1
-                return "\(name)=\(size)"
-            }
-            let fixtureSize = ((try? FileManager.default.contentsOfDirectory(atPath: fixture.path)) ?? [])
-                .compactMap { try? FileManager.default.attributesOfItem(atPath: fixture.appendingPathComponent($0).path)[.size] as? Int }.reduce(0, +)
-            print("QA merge-cancel: processing=\(sawProcessing) ffmpegAtCancel=\(mergingNow) left=\(sizes) fixture=\(fixtureSize) temp=\(temporary) status=\(item.status)")
-            #expect(sawProcessing, "birleştirme aşaması yakalanamadı (durum: \(item.status))")
-            #expect(mergingNow > 0, "iptal anında birleştiren ffmpeg yoktu")
-            #expect(cleaned, "iptalden sonra kalan: \(left) ffmpeg: \(Self.ffmpegProcesses(mentioning: "Birlesme"))")
-            #expect(temporary.isEmpty, "geçici klasör kaldı: \(temporary)")
-            #expect(store.items.isEmpty)
+            #expect(mergingNow > 0, "3 denemede de iptal anında birleştiren ffmpeg yoktu")
         }
     }
 }

@@ -55,37 +55,44 @@ public class MergeCancelTests(ITestOutputHelper output)
             var type = name.EndsWith(".m3u8") ? "application/vnd.apple.mpegurl" : name.EndsWith(".ts") ? "video/mp2t" : "audio/aac";
             server.Route("/film/" + name, TestServer.Response.File(File.ReadAllBytes(file), new() { ["Content-Type"] = type }));
         }
-        var ffmpegBefore = FfmpegCount();
-        var store = new DownloadStore(new YtDlpEngine(), null);
-        store.Add([new DownloadRequest(server.Url("/film/master.m3u8")) { Video = true, SaveAs = "Birlesme Testi" }]);
-        var item = store.Items[0];
-        var folder = item.Folder;
-        var sawProcessing = false;
-        var deadline = DateTime.UtcNow.AddSeconds(180);
-        while (DateTime.UtcNow < deadline && !item.IsCompleted && !item.IsFailed)
+        // Whether the cancel lands while ffmpeg runs is timing (the merge can take ~1 s under load): up to 3 tries
+        // until it does. Cleanup is checked on every try.
+        var atCancel = 0;
+        for (var attempt = 1; attempt <= 3; attempt++)
         {
-            if (item.Status.Kind == StatusKind.Processing) { sawProcessing = true; break; }
-            await Task.Delay(20);
+            var ffmpegBefore = FfmpegCount();
+            var store = new DownloadStore(new YtDlpEngine(), null);
+            store.Add([new DownloadRequest(server.Url("/film/master.m3u8")) { Video = true, SaveAs = "Birlesme Testi" }]);
+            var item = store.Items[0];
+            var folder = item.Folder;
+            var sawProcessing = false;
+            var deadline = DateTime.UtcNow.AddSeconds(180);
+            while (DateTime.UtcNow < deadline && !item.IsCompleted && !item.IsFailed)
+            {
+                if (item.Status.Kind == StatusKind.Processing) { sawProcessing = true; break; }
+                await Task.Delay(20);
+            }
+            // "Processing" comes when yt-dlp announces the merge; wait for ffmpeg to start.
+            await TestEnvironment.WaitUntil(() => FfmpegCount() > ffmpegBefore, 5);
+            atCancel = FfmpegCount() - ffmpegBefore;
+            store.Cancel(item);
+            var caches = Path.Combine(AppFolders.Caches, "yt-dlp");
+            var own = Path.Combine(caches, item.Id.ToString().ToUpperInvariant());
+            var cancelled = DateTime.UtcNow;
+            // The download folder is shared with the other tests: only this download's files count.
+            string[] OwnFiles() => Directory.GetFiles(folder, "Birlesme Testi*");
+            var cleaned = await TestEnvironment.WaitUntil(() => FfmpegCount() <= ffmpegBefore && OwnFiles().Length == 0, 10);
+            var tempGone = await TestEnvironment.WaitUntil(() => !Directory.Exists(own), 20);
+            var tempSeconds = (DateTime.UtcNow - cancelled).TotalSeconds;
+            var left = OwnFiles().Select(Path.GetFileName).ToList();
+            var temporary = Directory.Exists(own) ? Directory.GetFileSystemEntries(own).Select(Path.GetFileName).ToList() : [];
+            output.WriteLine($"QA merge-cancel #{attempt}: processing={sawProcessing} ffmpegAtCancel={atCancel} left=[{string.Join(",", left)}] tempGone={tempGone} after {tempSeconds:0.0}s, in it=[{string.Join(",", temporary.Take(8))}] ({temporary.Count})");
+            Assert.True(sawProcessing, $"merge not caught ({item.Status.Kind})");
+            Assert.True(cleaned, $"left after cancel: {string.Join(", ", left)}; ffmpeg running: {FfmpegCount() - ffmpegBefore}");
+            Assert.True(tempGone, $"temporary folder left: {temporary.Count} entries");
+            Assert.Empty(store.Items);
+            if (atCancel > 0) break;
         }
-        // "Processing" comes when yt-dlp announces the merge; wait for ffmpeg to start.
-        await TestEnvironment.WaitUntil(() => FfmpegCount() > ffmpegBefore, 5);
-        var atCancel = FfmpegCount() - ffmpegBefore;
-        store.Cancel(item);
-        var caches = Path.Combine(AppFolders.Caches, "yt-dlp");
-        var own = Path.Combine(caches, item.Id.ToString().ToUpperInvariant());
-        var cancelled = DateTime.UtcNow;
-        // The download folder is shared with the other tests: only this download's files count.
-        string[] OwnFiles() => Directory.GetFiles(folder, "Birlesme Testi*");
-        var cleaned = await TestEnvironment.WaitUntil(() => FfmpegCount() <= ffmpegBefore && OwnFiles().Length == 0, 10);
-        var tempGone = await TestEnvironment.WaitUntil(() => !Directory.Exists(own), 20);
-        var tempSeconds = (DateTime.UtcNow - cancelled).TotalSeconds;
-        var left = OwnFiles().Select(Path.GetFileName).ToList();
-        var temporary = Directory.Exists(own) ? Directory.GetFileSystemEntries(own).Select(Path.GetFileName).ToList() : [];
-        output.WriteLine($"QA merge-cancel: processing={sawProcessing} ffmpegAtCancel={atCancel} left=[{string.Join(",", left)}] tempGone={tempGone} after {tempSeconds:0.0}s, in it=[{string.Join(",", temporary.Take(8))}] ({temporary.Count})");
-        Assert.True(sawProcessing, $"merge not caught ({item.Status.Kind})");
-        Assert.True(atCancel > 0, "no merging ffmpeg when cancelled");
-        Assert.True(cleaned, $"left after cancel: {string.Join(", ", left)}; ffmpeg running: {FfmpegCount() - ffmpegBefore}");
-        Assert.True(tempGone, $"temporary folder left: {temporary.Count} entries");
-        Assert.Empty(store.Items);
+        Assert.True(atCancel > 0, "no merging ffmpeg when cancelled in 3 tries");
     });
 }

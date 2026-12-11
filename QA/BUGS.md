@@ -420,6 +420,19 @@
 - **Düzeltme:** Silme arka planda 0,25–8 sn arayla yeniden deneniyor. Commit `8bc8a21`. Sonrasında 5/5 klasör 0,1 sn'de silindi.
 - **Mac:** Sorun yok (POSIX silme).
 
+## Test altyapısı: "drop-always" senaryosu aralıklı olarak tamamlanıyordu
+
+- **Uygulama hatası değil.** Windows tam koşusunda `drop-always` ("her yanıt kesilir", başarısız olmalı) bazen 1–2 sn'de "tamamlandı" çıktı.
+- **Kök neden:**
+  - Sunucu her yanıtı kalan kısmın yarısında kesiyordu.
+  - Windows'taki aria2 kesilen kısmı beklemeden yeniden istiyor; kalan yarıya yarıya inip dosya bazen bitiyordu. VM'de doğrudan aria2c ile 10 denemenin 1'inde oldu.
+  - Tamamlanan dosyanın SHA-256'sı doğruydu; veri bozulması yok.
+  - Mac'teki aria2 ilk kopuşta vazgeçtiği için orada görülmedi (4/4 başarısız).
+- **Düzeltme:** Sunucu dosyanın son baytını hiç göndermiyor. Commit `d4dcaa7`.
+- **Doğrulama:** aria2c ile 15/15 başarısız; ikisi 2.999.999 bayta kadar geldi, eski sunucuda bunlar tamamlanırdı. Windows uygulama testinde 4/4 başarısız.
+- **Test:** `dropAllNeverServesLastByte`; eski sunucuda kırmızı, yenisinde yeşil.
+- Senaryo artık `size` bildiriyor; tamamlanırsa SHA-256'sı da kaydediliyor. `KD_SCENARIO` ile tek senaryo tekrarlanabiliyor.
+
 ## Faz 5: hata olmadığı doğrulananlar
 
 | Senaryo | Mac | Windows (VM) |
