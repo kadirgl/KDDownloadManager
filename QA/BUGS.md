@@ -4,12 +4,12 @@
 
 **Ortam:**
 - **Mac:** macOS 27.2.1, Apple Silicon.
-- **Windows:** VM, Windows 11 Pro 26300, ARM64 yerel. x64 emülasyonda **çalıştırılmadı**.
+- **Windows:** VM, Windows 11 Pro 26300, ARM64 yerel. x64 yalnızca emülasyonda (Faz 8); gerçek x64 GitHub Actions'ta (`.github/workflows/tests.yml`).
 
 **Doğrulama:**
 - **Mac:** `swift test`.
 - **Windows:** Mac'te `dotnet test`, Windows mantık katmanı.
-- **VM:** `dotnet test`, bütün testler: **193/193** (Faz 3 sonu, ortak test sunucusu açıkken); Faz 4 sonu 198/198 + 9 atlanan (sunucu kapalı). Faz 6 sonu (KDDM-W-007/008 düzeltmeleriyle) **215/215**. Araçlar (`dist\tools-arm64`, `yt-dlp`, `ffmpeg` alt klasörleri) PATH'te olmalı; yoksa aria2/yt-dlp/ffmpeg gerektiren 23 test başarısız oluyor. Faz 6 ortasında bir koşu 213/215 bitti: VM disk dolup duraklarken HugeFile ve Scenarios yarıda kaldı; ikisi tekrar koşulunca geçti.
+- **VM:** `dotnet test`, bütün testler: **193/193** (Faz 3 sonu, ortak test sunucusu açıkken); Faz 4 sonu 198/198 + 9 atlanan (sunucu kapalı). Faz 6 sonu (KDDM-W-007/008 düzeltmeleriyle) **215/215**. QA sonu (`scripts/win-test.sh`) **221/221**. Araçlar (`dist\tools-arm64`, `yt-dlp`, `ffmpeg` alt klasörleri) PATH'te olmalı; yoksa aria2/yt-dlp/ffmpeg gerektiren 23 test başarısız oluyor. Faz 6 ortasında bir koşu 213/215 bitti: VM disk dolup duraklarken HugeFile ve Scenarios yarıda kaldı; ikisi tekrar koşulunca geçti.
 - **Ortak test sunucusu:** `Tests/Server/kdtest_server.py`; Mac 127.0.0.1, VM 192.168.206.1 (VMware ağı) üzerinden.
 
 ## Özet
@@ -629,7 +629,7 @@
 | x64 | — | x64 debug derlemesi ARM VM'de emülasyonda: uygulama ve aria2c x64 (makine 8664) çalıştı; 50 MB / 8 bağlantı indirme tamamlandı, SHA-256 doğru; x64 yt-dlp, ffmpeg, qjs başlıyor. Yayın x64 derlemesi de açıldı (KDDM-W-013'ü bu buldu) |
 | Kaldırma (sessiz) | — | `unins000 /VERYSILENT`: program klasörü, oturum açılışı kaydı, kaldırma kaydı, Başlat menüsü kısayolu silindi; uygulama kapatıldı; aria2 kalmadı. Liste ve ayarlar kaldı (tasarım gereği; etkileşimli kaldırmada sorulur). magnet/.torrent kaydı yalnızca bu kopyayı gösteriyorsa siliniyor (kod incelemesi). Yeniden kurulumda liste geri geldi |
 | macOS sürümleri | Bu Mac macOS 27.2.1. Uygulama 14.0 diyor; KDDM-M-004 düzeltmesinden sonra paketteki her dosya 14.0 istiyor (`check-min-os.sh`). 14/15/26'da çalıştırılmadı | — |
-| CI | GitHub Actions iş akışı yok (yalnızca Pages yayını) | Aynı; x64 hiçbir yerde otomatik test edilmiyor |
+| CI | QA öncesi iş akışı yoktu (yalnızca Pages). Şimdi `.github/workflows/tests.yml`: macos-latest (Mac + eklenti) | windows-latest x64 (mantık katmanı). Push edilmediği için henüz çalışmadı |
 
 **Çalıştırılmayanlar:**
 - "clean-before-qa" anlık görüntüsüne dönüp temiz kurulum: SmartScreen, .NET/App SDK olmayan sistem ve etkileşimli kaldırma. Anlık görüntüye dönmek için onay gerekiyor.
