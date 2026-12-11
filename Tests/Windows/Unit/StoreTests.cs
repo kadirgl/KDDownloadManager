@@ -262,6 +262,42 @@ public class StoreTests
         Assert.Single(archive.Load());
     }
 
+    /// <summary>QA SA-01: a list that could not be written (disk full, another process's lock, a file where the folder
+    /// should be) was still counted as saved; the same list was never written again and the last changes were lost.</summary>
+    [Fact]
+    public void FailedSaveIsRetried()
+    {
+        var blocker = Path.Combine(TestEnvironment.Scratch(), "KDDownloadManager");
+        File.WriteAllText(blocker, ""); // A file where the folder should be: the list can't be written.
+        var archive = new DownloadArchive(Path.Combine(blocker, "downloads.json"));
+        var store = new DownloadStore(new RecordingEngine(), archive);
+        store.AddLinks("https://a.example/kayit.zip");
+        store.Save();
+        Assert.Empty(archive.Load());
+
+        File.Delete(blocker);
+        store.Save();
+        Assert.Equal(["https://a.example/kayit.zip"], archive.Load().Select(i => i.Url));
+    }
+
+    /// <summary>QA SA-01: a read-only list file (UnauthorizedAccessException) escaped Save; on exit the engine was then
+    /// never shut down.</summary>
+    [WindowsFact]
+    public void ReadOnlyArchiveDoesNotThrow()
+    {
+        var path = Path.Combine(TestEnvironment.Scratch(), "downloads.json");
+        File.WriteAllText(path, "[]");
+        File.SetAttributes(path, FileAttributes.ReadOnly);
+        try
+        {
+            var store = new DownloadStore(new RecordingEngine(), new DownloadArchive(path));
+            store.AddLinks("https://a.example/salt-okunur.zip");
+            var error = Record.Exception(store.Save);
+            Assert.Null(error);
+        }
+        finally { File.SetAttributes(path, FileAttributes.Normal); }
+    }
+
     static BrowserExtension.Browser FakeBrowser(string name, string[] signal) =>
         new(name, "x.exe", "kd-no-such-process", "chrome://extensions", signal);
 

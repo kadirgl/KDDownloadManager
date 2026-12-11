@@ -319,6 +319,23 @@ struct StoreTests {
         #expect(archive.load().count == 2)
     }
 
+    /// QA SA-01: Liste dosyası yazılamayınca (disk dolu, başka bir sürecin kilidi, klasörün yerinde dosya) hata yutuluyor
+    /// ama liste "kaydedildi" sayılıyordu; aynı liste bir daha yazılmıyor, son değişiklikler kayboluyordu.
+    @Test("Liste yazılamazsa kaydedildi sayılmaz; yazılabilir olunca aynı liste yine kaydedilir")
+    func failedSaveIsRetried() throws {
+        let blocker = TestEnvironment.scratch().appendingPathComponent("KDDownloadManager")
+        try Data().write(to: blocker) // Klasörün yerinde bir dosya: liste yazılamaz.
+        let archive = DownloadArchive(url: blocker.appendingPathComponent("downloads.json"))
+        let store = DownloadStore(engine: RecordingEngine(), archive: archive)
+        store.add(links: "https://a.example/kayit.zip")
+        store.save()
+        #expect(archive.load().isEmpty)
+
+        try FileManager.default.removeItem(at: blocker)
+        store.save()
+        #expect(archive.load().map(\.url) == ["https://a.example/kayit.zip"])
+    }
+
     /// Profil ayarları eklentiyi göstermeyen (eklenti yok, okunamayan ya da başka düzende profil) ve az önce yazılmış
     /// sahte bir tarayıcı klasörü.
     private func browser(_ name: String, signal: [String]) throws -> BrowserExtension.Browser {

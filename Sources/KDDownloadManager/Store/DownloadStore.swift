@@ -783,8 +783,8 @@ final class DownloadStore {
         guard let archive else { return }
         let data = archive.encode(items)
         guard data != lastSaved else { return }
-        archive.write(data)
-        lastSaved = data
+        // Yazılamadıysa kaydedilmiş sayılmaz; otomatik kayıt bir sonraki turda yeniden dener.
+        if archive.write(data) { lastSaved = data }
     }
 
     private func startAutosave() {

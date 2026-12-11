@@ -647,8 +647,8 @@ public sealed class DownloadStore : INotifyPropertyChanged
         if (archive == null) return;
         var json = archive.Encode(Items);
         if (json == lastSaved) return;
-        archive.Write(json);
-        lastSaved = json;
+        // Not written: not saved; the autosave tries again on its next round.
+        if (archive.Write(json)) lastSaved = json;
     }
 
     // MARK: Helpers
