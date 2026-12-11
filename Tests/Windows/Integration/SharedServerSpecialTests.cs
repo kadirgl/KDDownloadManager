@@ -184,3 +184,25 @@ public class SharedServerSpecialTests(ITestOutputHelper output)
         }
     });
 }
+
+/// <summary>
+/// QA phase 3, orphan processes: run only by Tests/Server/win-orphan-probe.ps1 (KD_ORPHAN_PROBE=token). Starts two
+/// yt-dlp downloads from the shared server, cancels the second after 4 s and then waits; the script kills this test
+/// process (as a crash would) and lists the yt-dlp/aria2c/ffmpeg processes still alive.
+/// </summary>
+public class OrphanProbe
+{
+    [SharedServerFact]
+    public Task YtDlpChildrenFollowTheApp() => Environment.GetEnvironmentVariable("KD_ORPHAN_PROBE") is not { Length: > 0 } token
+        ? Task.CompletedTask
+        : UiThread.Run(async () =>
+        {
+            var store = new DownloadStore(new RoutingEngine(new Aria2Engine(), new YtDlpEngine()), null);
+            store.AddLinks(SharedServer.Resolve($"{{http}}/file/v-crash-{token}.mp4?size=100000000&rate=100000") + "\n"
+                + SharedServer.Resolve($"{{http}}/file/v-cancel-{token}.mp4?size=100000000&rate=100000"));
+            await Task.Delay(4000);
+            store.Cancel(store.Items.First(i => i.Url.Contains("v-cancel-")));
+            Console.WriteLine("ORPHAN-PROBE cancelled");
+            await Task.Delay(120_000);
+        });
+}

@@ -79,6 +79,39 @@ struct BridgeTests {
         #expect(Self.recorder.added.first?.last?.quality == .p720)
     }
 
+    /// QA Faz 3: on sekmeden aynı anda istek; hiçbiri kaybolmaz, karışmaz ya da iki kez eklenmez.
+    @Test("/add: on eşzamanlı istek ayrı ayrı ve eksiksiz iletilir")
+    func concurrentAdds() async throws {
+        let port = TestEnvironment.bridgePort
+        let origin = Self.storeOrigin
+        let replies = try await withThrowingTaskGroup(of: Int.self) { group in
+            for tab in 0..<10 {
+                group.addTask {
+                    var request = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/add")!, timeoutInterval: 20)
+                    request.httpMethod = "POST"
+                    request.setValue(origin, forHTTPHeaderField: "Origin")
+                    request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                    request.httpBody = Data("""
+                    {"links":[{"url":"https://a.example/sekme-\(tab)-1.zip"},{"url":"https://a.example/sekme-\(tab)-2.zip"}]}
+                    """.utf8)
+                    let (_, response) = try await URLSession.shared.data(for: request)
+                    return (response as? HTTPURLResponse)?.statusCode ?? 0
+                }
+            }
+            var statuses: [Int] = []
+            for try await status in group { statuses.append(status) }
+            return statuses
+        }
+        #expect(replies == Array(repeating: 200, count: 10))
+        let batches = Self.recorder.added
+        #expect(batches.count == 10)
+        for batch in batches {
+            let tabs = Set(batch.map { $0.url.split(separator: "-")[1] })
+            #expect(batch.count == 2 && tabs.count == 1, "\(batch.map(\.url))")
+        }
+        #expect(Set(batches.flatMap { $0.map(\.url) }).count == 20)
+    }
+
     @Test("/add: boş, 100'den fazla, bozuk ya da link olmayan liste")
     func addRejects() async throws {
         #expect(try await call("/add", json: #"{"links":[]}"#).status == 400)

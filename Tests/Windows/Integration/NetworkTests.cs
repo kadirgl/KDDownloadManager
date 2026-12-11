@@ -185,6 +185,21 @@ public class BridgeTests : IDisposable
         Assert.Equal(204, (await Call("/add", method: HttpMethod.Options)).status);
     }
 
+    /// <summary>QA phase 3: ten tabs at once; none is lost, mixed up or added twice.</summary>
+    [Fact]
+    public async Task ConcurrentAdds()
+    {
+        var replies = await Task.WhenAll(Enumerable.Range(0, 10).Select(tab => Call("/add",
+            $$"""{"links":[{"url":"https://a.example/sekme-{{tab}}-1.zip"},{"url":"https://a.example/sekme-{{tab}}-2.zip"}]}""")));
+        Assert.All(replies, reply => Assert.Equal(200, reply.status));
+        Assert.True(await TestEnvironment.WaitUntil(() => { lock (added) return added.Count == 10; }, 5));
+        lock (added)
+        {
+            Assert.All(added, batch => Assert.Single(batch.Select(r => r.Url.Split('-')[1]).Distinct()));
+            Assert.Equal(20, added.SelectMany(b => b).Select(r => r.Url).Distinct().Count());
+        }
+    }
+
     [Fact]
     public async Task AddAndRejections()
     {

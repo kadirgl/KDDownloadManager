@@ -147,6 +147,29 @@ struct SharedServerSpecialTests {
         store.cancel(item)
     }
 
+    /// Disk doldu: KD_TEST_FULL_VOLUME küçük bir birimin yolu (örn. 20 MB'lık bir disk imajı). İndirme anlaşılır bir
+    /// "Diskte yer kalmadı" hatasıyla düşmeli, sonsuza dek yeniden denememeli.
+    @Test("Disk dolu: anlaşılır hata", .enabled(if: ProcessInfo.processInfo.environment["KD_TEST_FULL_VOLUME"] != nil))
+    func diskFull() async throws {
+        let volume = URL(fileURLWithPath: ProcessInfo.processInfo.environment["KD_TEST_FULL_VOLUME"]!)
+        let name = unique("kd-full.bin")
+        var request = DownloadRequest(url: SharedServer.resolve("{http}/file/\(name)?size=50000000"), filename: name)
+        request.savePath = volume.appendingPathComponent(name).path
+        store.add([request])
+        let item = try #require(store.items.first)
+        let started = Date()
+        #expect(await finished(item, within: 120))
+        var message = ""
+        if case .failed(let text) = item.status { message = text }
+        SharedServer.record(["id": "disk-full", "status": "\(item.status)", "message": message,
+                             "seconds": Int(Date().timeIntervalSince(started))])
+        #expect(message.hasPrefix("Diskte yer kalmadı"), "\(item.status)")
+        store.cancel(item)
+        #expect(await TestEnvironment.wait(timeout: 10) {
+            !FileManager.default.fileExists(atPath: volume.appendingPathComponent(name).path)
+        })
+    }
+
     /// "Farklı kaydet" ile seçilen klasör yazılamıyor. Mac seçimi yok sayıp indirme klasörüne kaydediyor
     /// (DownloadStore.browserSaveLocation); Windows anlaşılır bir hatayla düşüyor (PARITY.md). Dosya kaybolmamalı.
     @Test("Yazılamayan klasör: dosya kaybolmaz (indirme klasörüne iner)")
