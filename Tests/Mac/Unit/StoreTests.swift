@@ -139,6 +139,45 @@ struct StoreTests {
         #expect(engine.calls.count == before)
     }
 
+    /// QA durum makinesi: geçersiz geçişler motora hiç gitmemeli.
+    @Test("Toplu komutlar yalnızca uygun durumdakilere gider; bitmiş ve hatalı olana dokunulmaz")
+    func bulkCommandsRespectStates() {
+        store.add(links: "https://a.example/1.zip\nhttps://a.example/2.zip\nhttps://a.example/3.zip")
+        let (done, failed, running) = (store.items[0], store.items[1], store.items[2])
+        done.setStatus(.completed)
+        failed.setStatus(.failed("x"))
+        var mark = engine.calls.count
+        func newCalls() -> [RecordingEngine.Call] {
+            defer { mark = engine.calls.count }
+            return Array(engine.calls.dropFirst(mark))
+        }
+
+        store.pauseAll()
+        #expect(newCalls() == [.pause(running.id)])
+        store.resumeAll()
+        #expect(newCalls() == [.resume(running.id)])
+        store.retryFailed()
+        #expect(newCalls() == [.resume(failed.id)])
+        #expect(done.status == .completed)
+    }
+
+    /// Listeden kaldırılmış (iptal edilmiş ya da silinip geri alma süresinde bekleyen) bir indirmenin eski satırına
+    /// gelen tıklama onu motorda yeniden başlatmamalı: dosya listede görünmeden inmeye devam ederdi.
+    @Test("Listede olmayan indirme duraklat/devam ile yeniden başlatılmaz")
+    func staleRowDoesNotResurrect() {
+        store.add(links: "https://a.example/1.zip\nhttps://a.example/2.zip")
+        let cancelled = store.items[0]
+        store.togglePause(cancelled)
+        store.cancel(cancelled)
+        let pending = store.items[0]
+        store.delete(pending)
+        let mark = engine.calls.count
+
+        store.togglePause(cancelled)
+        store.togglePause(pending)
+        #expect(engine.calls.count == mark)
+    }
+
     @Test("Sil → geri al: aynı yerine döner, inen indirme devam eder")
     func deleteUndo() {
         store.add(links: "https://a.example/1.zip\nhttps://a.example/2.zip\nhttps://a.example/3.zip")

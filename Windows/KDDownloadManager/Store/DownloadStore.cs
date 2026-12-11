@@ -520,6 +520,9 @@ public sealed class DownloadStore : INotifyPropertyChanged
 
     public void TogglePause(DownloadItem item)
     {
+        // A click from the old row of a download no longer in the list (cancelled, or deleted and waiting for undo)
+        // must not restart it in the engine; the file kept downloading without showing in the list.
+        if (!Items.Any(i => i.Id == item.Id)) return;
         switch (item.Status.Kind)
         {
             case StatusKind.Downloading or StatusKind.Queued or StatusKind.Processing: engine.Pause(item); break;

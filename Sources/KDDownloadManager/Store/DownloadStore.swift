@@ -654,6 +654,9 @@ final class DownloadStore {
     }
 
     func togglePause(_ item: DownloadItem) {
+        // Listeden kaldırılmış (iptal edilmiş ya da silinip geri alma süresinde bekleyen) indirmenin eski satırından
+        // gelen tıklama onu motorda yeniden başlatmasın; dosya listede görünmeden inmeye devam ediyordu.
+        guard items.contains(where: { $0.id == item.id }) else { return }
         switch item.status {
         case .downloading, .queued, .processing: engine.pause(item)
         case .paused, .failed: engine.resume(item)

@@ -298,6 +298,45 @@ public class StoreTests
         finally { File.SetAttributes(path, FileAttributes.Normal); }
     }
 
+    /// <summary>QA state machine: invalid transitions must never reach the engine.</summary>
+    [Fact]
+    public void BulkCommandsRespectStates()
+    {
+        store.AddLinks("https://a.example/1.zip\nhttps://a.example/2.zip\nhttps://a.example/3.zip");
+        var (done, failed, running) = (store.Items[0], store.Items[1], store.Items[2]);
+        done.SetStatus(DownloadStatus.Completed);
+        failed.SetStatus(DownloadStatus.Failed("x"));
+        engine.Calls.Clear();
+
+        store.PauseAll();
+        Assert.Equal(["pause:" + running.Id], engine.Calls);
+        engine.Calls.Clear();
+        store.ResumeAll();
+        Assert.Equal(["resume:" + running.Id], engine.Calls);
+        engine.Calls.Clear();
+        store.RetryFailed();
+        Assert.Equal(["resume:" + failed.Id], engine.Calls);
+        Assert.True(done.IsCompleted);
+    }
+
+    /// <summary>A click on the old row of a download no longer in the list (cancelled, or deleted and waiting for undo)
+    /// must not restart it in the engine: the file would keep downloading without showing in the list.</summary>
+    [Fact]
+    public void StaleRowDoesNotResurrect()
+    {
+        store.AddLinks("https://a.example/1.zip\nhttps://a.example/2.zip");
+        var cancelled = store.Items[0];
+        store.TogglePause(cancelled);
+        store.Cancel(cancelled);
+        var pending = store.Items[0];
+        store.Delete(pending);
+        engine.Calls.Clear();
+
+        store.TogglePause(cancelled);
+        store.TogglePause(pending);
+        Assert.Empty(engine.Calls);
+    }
+
     static BrowserExtension.Browser FakeBrowser(string name, string[] signal) =>
         new(name, "x.exe", "kd-no-such-process", "chrome://extensions", signal);
 
