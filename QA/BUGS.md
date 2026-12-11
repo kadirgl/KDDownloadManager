@@ -38,6 +38,9 @@
 | KDDM-W-006 | P2 | Performans / arayüz | Windows listesi sanal değil: 490 tamamlanan indirmede panel ~0,6 sn donuyor, +120 MB bellek | Windows | Düzeltildi, doğrulandı (Faz 6) |
 | KDDM-W-007 | P2 | Performans / sızıntı | KDDM-W-006 düzeltmesinin gerilemesi: panel açıkken biten her indirme CPU ve bellek bırakıyor (1 saatte CPU 4,3 → 10 sn/dk) | Windows (yalnızca bu dal) | Düzeltildi, doğrulandı (Faz 6) |
 | KDDM-W-008 | **P1** | Performans / sızıntı | Panelin her açılışı liste sayfasını ve satırlarını bellekte bırakıyor; 490 indirmeyle 10 açılışta 183 MB → 1,17 GB | Windows (1.10.x'te var) | Düzeltildi, doğrulandı (Faz 6) |
+| KDDM-M-004 | **P1** | Dağıtım | Gömülü aria2c macOS 26, ffmpeg/ffprobe/qjs macOS 27 istiyor; uygulama ve site "macOS 14+" diyor. Eski macOS'ta indirme yapılamaz | Mac (1.10.1–1.10.10) | **Açık**: koruma eklendi, düzeltme karar bekliyor |
+| KDDM-W-013 | P2 | Eşzamanlılık / veri | Başka klasördeki kopya (taşınabilir zip, x64 paket) kurulu uygulamanın yanında aynı listeyle çalışıyor | Windows | Düzeltildi, doğrulandı (Faz 8) |
+| KDDM-S-015 | P3 | Test altyapısı | Doğrudan `swift test` / `dotnet test` geçici klasörde kök bırakıyor: 1 günde Mac 5,3 GB, VM 8,8 GB | Mac + Windows (testler) | Düzeltildi, doğrulandı (Faz 8) |
 | KDDM-S-013 | P2 | Arama / Türkçe | Türkçe sistemde aramada I/ı/İ eşleşmiyor: "install" "INSTALL.TXT"yi, "istanbul" "ISTANBUL"u bulmuyor | Mac + Windows | Düzeltildi, doğrulandı (Faz 7) |
 | KDDM-W-012 | P2 | Erişilebilirlik | Narrator alt sekmeleri (Devam Eden / Tamamlanan) ve hız düğmesini yalnızca "düğme" diye okuyor | Windows | Düzeltildi, doğrulandı (Faz 7) |
 | KDDM-W-009 | P3 | Arayüz / metin | Ayarlar'da güncelleme notları ham Markdown ("## Değişiklikler", "**…**") ve 600 karakterde kesik | Windows | Düzeltildi, doğrulandı (Faz 7) |
@@ -46,7 +49,7 @@
 | KDDM-S-014 | P3 | Dil | Dil değişince listedeki eski hata mesajları eski dilde kalıyor (metin olarak kaydediliyor) | Mac + Windows | Açık (gözlem) |
 | KDDM-S-009 | P3 | Hız sınırı | İndirmeye özel hız sınırı hedefin %6–14 altında kalıyor (hedef ±%10) | Mac + Windows | Açık (gözlem, aria2) |
 
-**Dağılım:** P0: 0 · P1: 4 · P2: 12 · P3: 13. Açık: 3 (KDDM-S-004, KDDM-S-009, KDDM-S-014).
+**Dağılım:** P0: 0 · P1: 5 · P2: 13 · P3: 14. Açık: 4 (KDDM-M-004, KDDM-S-004, KDDM-S-009, KDDM-S-014).
 
 ---
 
@@ -564,6 +567,66 @@
 - **Windows sayaçları (490 satır, 10 indirme):** ayırma ~0,7 MB/sn, gen2 ~2,2 MB, LOH 7,5 MB, GC duraklaması ~0.
 - **Test izolasyonu:** Windows test kopyası açılışta kurulu uygulamanın Başlat menüsü kısayolunu ve oturum açılışı kaydını kendine çeviriyordu. `AppFolders.IsTestCopy` ile test kopyası bunlara dokunmuyor; her ölçümden sonra ikisinin de değişmediği doğrulanıyor.
 - **Ölçüm sırasında:** Mac diski doldu, VMware VM'yi duraklattı. Yer açılınca VM kaldığı yerden sürdü. Uygulama hatası değil.
+
+# Faz 8: dağıtım
+
+## KDDM-M-004 (AÇIK): Gömülü araçlar desteklenen en eski macOS'ta çalışmıyor
+
+- **Platform:** Mac, yayımlanmış 1.10.1–1.10.10 (arm64). **Önem:** P1. "macOS 14 veya üstü" diyen sitenin ve uygulamanın kullanıcılarından macOS 27'den eski sistemdekiler etkileniyor.
+- **Kanıt:** 1.10.10 paketindeki her Mach-O dosyasının istediği en düşük macOS (`vtool -show-build`, `minos`):
+
+  | Dosya | İstediği macOS |
+  | --- | --- |
+  | Uygulama, yt-dlp ve Python modülleri (104 dosya) | 11.0 / 14.0 |
+  | `aria2c`, libssl, libcrypto, libsqlite3, libvpx, libopus… (14 dosya) | **26.0** |
+  | `ffmpeg`, `ffprobe`, `qjs`, libavcodec, libavformat, libavutil… (14 dosya) | **27.0** |
+
+  `Info.plist` `LSMinimumSystemVersion` 14.0; site "macOS 14 or later" diyor. 1.10.1 paketi de aynı.
+- **Beklenen etki (dyld kuralı; eski macOS'ta çalıştırılarak doğrulanmadı):** dyld, ikilinin `minos`'u sistemden yeniyse onu yüklemez. macOS 14/15'te aria2c başlamaz: hiçbir indirme olmaz. macOS 26'da aria2c çalışır ama ffmpeg (video birleştirme, MP3) ve qjs (yt-dlp'nin YouTube imza çözümü) başlamaz. Gerçek bir macOS 14/15/26 makinesinde doğrulanmalı.
+- **Kök neden:** `scripts/bundle-tools.sh` aria2c, ffmpeg, ffprobe ve qjs'i bu Mac'teki Homebrew'dan kopyalıyor. Homebrew şişeleri makinenin kendi macOS sürümü için seçiliyor. Paketleme Mac'i macOS 27'ye geçince araçlar da 27 istemeye başladı.
+- **Eklenen koruma:** `scripts/check-min-os.sh` paketteki her Mach-O dosyasını `LSMinimumSystemVersion` ile karşılaştırıyor; `package-app.sh` imzadan önce çalıştırıyor. 1.10.10 paketinde: 28 dosya, **FAIL**. Düzeltilene kadar sürüm paketlenemez.
+- **Düzeltme seçenekleri (karar gerekiyor):**
+  1. aria2, ffmpeg (yalnızca gereken codec'lerle) ve QuickJS'i `MACOSX_DEPLOYMENT_TARGET=14.0` ile kaynaktan derleyen bir betik. Doğru çözüm; kaynak indirme ve derleme süresi gerekiyor.
+  2. Hazır, eski macOS'u destekleyen statik ikililer (resmi aria2 sürümü, ffmpeg statik derlemeleri). Hızlı ama dış kaynaklı ikili.
+  3. `LSMinimumSystemVersion`'ı 27'ye yükseltip siteyi düzeltmek. Kolay ama kullanıcı kaybı.
+- **Windows:** Sorun yok. Araçlar sabit sürümlerden indiriliyor (`bundle-tools.ps1`); x64 paketi de emülasyonda çalıştı (aşağıda).
+
+## KDDM-W-013: Başka klasördeki kopya yanında çalışıyor
+
+- **Platform:** Windows. **Önem:** P2. Mac'teki KDDM-M-001'in Windows hali.
+- **Nasıl bulundu:** x64 paketini ARM VM'de denerken kurulu uygulama ile x64 kopya aynı anda, aynı listeyle çalıştı.
+- **Tekrar üretme:** Aynı debug derlemesi iki klasörde, aynı veri klasörüyle. Aynı .exe ikinci kez açılınca yönlendiriliyor (1 süreç); diğer klasördeki açılınca 2 süreç.
+- **Kök neden:** `AppInstance.FindOrRegisterForKey` paketlenmemiş uygulamada yalnızca aynı .exe yolunun kopyalarını buluyor. Taşınabilir zip (sürüm sayfasında) ya da ARM'da x64 paketi kurulu uygulamanın yanında açılabiliyordu.
+- **Düzeltme:** İlk kopya veri klasöründe `instance.lock`'u açık tutuyor ve içine kendi yolunu yazıyor. Sonraki kopya açamazsa çalışan kopyanın .exe'sini aynı argümanlarla başlatıyor (AppInstance yönlendiriyor) ve kapanıyor. Aynı .exe kilidi tutuyorsa (yeniden başlatma, güncelleme) 5 sn bekleniyor. Kendi veri klasörü olan test kopyaları bağımsız kalıyor.
+- **Regresyon testi:** `LogicTests.InstanceLockNamesTheRunningCopy` ve `Tests/Server/win-two-folders-probe.ps1`. Düzeltmeden önce: 2 kopya, **FAIL**. Düzeltme: 1 kopya, ikincinin magnet linki ilkinin listesinde, **PASS**.
+- **Mac:** KDDM-M-001 ile düzeltilmişti (paket kimliğiyle; konumdan bağımsız).
+
+## KDDM-S-015: Testler geçici klasörde kök bırakıyordu
+
+- **Platform:** Mac + Windows test paketleri (uygulama değil). **Önem:** P3.
+- **Kanıt:** Bir günlük QA çalıştırmalarından sonra Mac'te 60 klasör, 5,3 GB (diskte 451 MB kalmıştı); VM'de 51 klasör, 8,8 GB.
+- **Kök neden:** Test kökünü yalnızca `scripts/test.sh` siliyordu (`KD_TEST_ROOT`). Doğrudan `swift test` / `dotnet test` (IDE, CI, QA) her çalıştırmada içinde indirilmiş dosyalarla bir klasör bırakıyordu.
+- **Düzeltme:** Kök süreç biterken siliniyor (Mac `atexit`, Windows `ProcessExit`). Her çalıştırma, süreci artık olmayan eski kökleri temizliyor. Windows süreç numaralarını hızla yeniden kullandığı için, klasörden sonra başlamış bir süreç sahibi sayılmıyor.
+- **Regresyon testi:** `TestSupportTests.staleRootsOfFinishedRunsAreRemoved` (Mac), `LogicTests.StaleRootsOfFinishedRunsAreRemoved` (Windows). Sonuç: Mac 0 klasör, boş yer 451 MB → 5,7 GB; VM 0 klasör, 9 → 17 GB.
+
+## Faz 8: doğrulananlar
+
+| Konu | Mac | Windows |
+| --- | --- | --- |
+| İmza | `codesign --verify --deep --strict`: geçerli. Developer ID (QC9879TD5S), zaman damgalı. Gömülü aria2c, yt-dlp, ffmpeg, ffprobe, qjs, Python ve tüm kütüphaneler aynı kimlikle imzalı | **İmzasız:** `KDDownloadManager.exe`, `unins000.exe`, aria2c, yt-dlp, ffmpeg, ffprobe, qjs (16 dosya). .NET/Windows App SDK DLL'leri (291) Microsoft imzalı. README'de SmartScreen uyarısı belirtilmiş; bilinen risk, sertifika gerekiyor |
+| Hardened runtime / noter | Tüm çalıştırılabilirlerde `flags=0x10000(runtime)`. `spctl`: "Notarized Developer ID"; uygulama ve DMG'de `stapler validate` geçti | — |
+| Güncelleme paketi bütünlüğü | Ed25519 imzası (Faz 4, `UpdaterTests`) | Aynı. Sürüm dosyaları `.sig` ile yayımlanıyor |
+| Otomatik güncelleme (uçtan uca) | Çalıştırılmadı: Mac'te aynı anda tek kopya (KDDM-M-001) ve gerçek uygulamaya dokunulmadı. `UpdaterTests` (sahte sunucu, imza, kurulum adımları) geçiyor | VM'de kurulu 1.10.9 → Ayarlar › "Şimdi denetle" 1.10.10'u buldu → "Güncelle": GitHub'dan indirdi, imzayı doğruladı, kurdu; eski süreç 12 sn'de kapandı, 1.10.10 kendiliğinden açıldı. Liste (16 öğe) ve ayarlar korundu; geçici dosya kalmadı |
+| Site linkleri | kddownloadmanager.com: "macOS için indir" → `KDDownloadManager-1.10.10.dmg`; 200, 49.587.277 bayt; SHA-256 GitHub ile aynı | x64 ve ARM64 linkleri → `…-1.10.10-Setup.exe`; 200; boyutlar GitHub ile aynı. VM'deki Setup'lar GitHub'daki SHA-256 ile birebir |
+| Self-contained | — | `SelfContained` ve `WindowsAppSDKSelfContained` açık; paket .NET ve App SDK'yi içeriyor (`coreclr.dll`, `Microsoft.WindowsAppRuntime.dll`) |
+| x64 | — | x64 debug derlemesi ARM VM'de emülasyonda: uygulama ve aria2c x64 (makine 8664) çalıştı; 50 MB / 8 bağlantı indirme tamamlandı, SHA-256 doğru; x64 yt-dlp, ffmpeg, qjs başlıyor. Yayın x64 derlemesi de açıldı (KDDM-W-013'ü bu buldu) |
+| Kaldırma (sessiz) | — | `unins000 /VERYSILENT`: program klasörü, oturum açılışı kaydı, kaldırma kaydı, Başlat menüsü kısayolu silindi; uygulama kapatıldı; aria2 kalmadı. Liste ve ayarlar kaldı (tasarım gereği; etkileşimli kaldırmada sorulur). magnet/.torrent kaydı yalnızca bu kopyayı gösteriyorsa siliniyor (kod incelemesi). Yeniden kurulumda liste geri geldi |
+| macOS sürümleri | Bu Mac macOS 27.2.1. Uygulama 14.0 diyor; KDDM-M-004 yüzünden 27'den eski sistemlerde indirme beklenmiyor. 14/15/26'da çalıştırılmadı | — |
+| CI | GitHub Actions iş akışı yok (yalnızca Pages yayını) | Aynı; x64 hiçbir yerde otomatik test edilmiyor |
+
+**Çalıştırılmayanlar:**
+- "clean-before-qa" anlık görüntüsüne dönüp temiz kurulum: SmartScreen, .NET/App SDK olmayan sistem ve etkileşimli kaldırma. Anlık görüntüye dönmek için onay gerekiyor.
+- Mac'te temiz kullanıcı hesabında ilk kurulum: yeni kullanıcı hesabı açmak sistem ayarı değişikliği.
 
 # Faz 7: arayüz, erişilebilirlik ve sistem
 
