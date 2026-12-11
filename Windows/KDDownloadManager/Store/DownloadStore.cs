@@ -414,7 +414,9 @@ public sealed class DownloadStore : INotifyPropertyChanged
             // The user picked a place in Chrome's "Save as" dialog: the file goes exactly there.
             var chosen = request.SavePath is { } path ? BrowserSaveLocation(path) : null;
             var saveAs = chosen?.Name ?? (request.SaveAs is { } s && SanitizedFileName(s) is { Length: > 0 } clean ? clean : null);
-            var name = saveAs ?? (string.IsNullOrEmpty(request.Filename) ? null : request.Filename);
+            // The name from the extension or the server is cleaned as the shown name too: ".." pointed at the parent
+            // folder once combined with the folder, and the "(1)" name for a clash came from the uncleaned name.
+            var name = saveAs ?? (request.Filename is { } given && SanitizedFileName(given) is { Length: > 0 } cleaned ? cleaned : null);
             var item = new DownloadItem(request.Url.Trim(), name, folder: chosen?.Folder, forceVideo: request.Video == true);
             if (chosen is { } place)
             {
@@ -426,7 +428,7 @@ public sealed class DownloadStore : INotifyPropertyChanged
                     && string.Equals(other.FileName, place.Name, StringComparison.OrdinalIgnoreCase));
                 if (File.Exists(target) && !stillDownloading) RecycleBin.Send(target);
             }
-            item.PreferredName = saveAs ?? (item.Source == DownloadSource.Direct && name != null && SanitizedFileName(name) is { Length: > 0 } n ? n : null);
+            item.PreferredName = saveAs ?? (item.Source == DownloadSource.Direct ? name : null);
             // A stream playlist added without a name (".../film-adi/master.txt"): yt-dlp's title would be "master"; the name
             // comes from the meaningful part of the address or the site.
             if (item.PreferredName == null && item.Source == DownloadSource.Video
@@ -583,7 +585,7 @@ public sealed class DownloadStore : INotifyPropertyChanged
         {
             var file = Path.Combine(item.Folder, item.FileName);
             var control = file + ".aria2";
-            if (File.Exists(control))
+            if (File.Exists(control) && IsPlainFile(file, item.Folder))
             {
                 try { File.Delete(file); File.Delete(control); } catch { }
             }
@@ -700,6 +702,12 @@ public sealed class DownloadStore : INotifyPropertyChanged
         new[] { "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$" }
             .Concat(new[] { "COM", "LPT" }.SelectMany(port => "123456789\u00B9\u00B2\u00B3".Select(digit => port + digit))),
         StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Is the path the partial-file cleanup would delete really a file inside the folder? With a name like ".."
+    /// it would have been the download folder's parent.</summary>
+    public static bool IsPlainFile(string file, string folder) =>
+        string.Equals(Path.GetDirectoryName(Path.GetFullPath(file)), Path.GetFullPath(folder).TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase)
+        && !Directory.Exists(file);
 
     public static bool IsReservedDeviceName(string name)
     {

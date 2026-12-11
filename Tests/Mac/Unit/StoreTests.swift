@@ -139,6 +139,33 @@ struct StoreTests {
         #expect(engine.calls.count == before)
     }
 
+    /// QA Faz 4: eklentiden ya da sunucudan gelen ad indirme klasörünün dışını gösteremez; aynı ad ikinci kez
+    /// gelince seçilen "(1)" adı da temizlenmiş addan türemeli.
+    @Test("Yol aşımı: '../' ve '..\\' içeren adlar klasör dışına çıkamaz", arguments: [
+        "../../kacak.txt", "..\\..\\AppData\\kacak.txt", "/etc/kacak.txt", "alt/../../kacak.txt", "..", "~/.zshrc",
+    ])
+    func traversalNames(name: String) {
+        for index in 1...2 {
+            store.add([DownloadRequest(url: "https://a.example/\(index)-\(UUID().uuidString)", filename: name)])
+            let item = store.items[0]
+            for candidate in [item.preferredName, item.fileName].compactMap({ $0 }) {
+                let resolved = item.folder.appendingPathComponent(candidate).standardizedFileURL
+                #expect(resolved.deletingLastPathComponent() == item.folder.standardizedFileURL, "\(candidate)")
+                #expect(!candidate.contains("/") && !candidate.hasPrefix("."), "\(candidate)")
+            }
+        }
+    }
+
+    @Test("Yarım dosya temizliği klasörü ya da klasör dışını silmez")
+    func cleanupNeverTouchesFolders() throws {
+        let folder = TestEnvironment.scratch()
+        try FileManager.default.createDirectory(at: folder.appendingPathComponent("alt"), withIntermediateDirectories: true)
+        #expect(DownloadStore.isPlainFile(folder.appendingPathComponent("a.zip"), in: folder))
+        #expect(!DownloadStore.isPlainFile(folder.appendingPathComponent(".."), in: folder))
+        #expect(!DownloadStore.isPlainFile(folder.appendingPathComponent("alt"), in: folder))
+        #expect(!DownloadStore.isPlainFile(folder.appendingPathComponent("x/../../b.zip"), in: folder))
+    }
+
     /// QA durum makinesi: geçersiz geçişler motora hiç gitmemeli.
     @Test("Toplu komutlar yalnızca uygun durumdakilere gider; bitmiş ve hatalı olana dokunulmaz")
     func bulkCommandsRespectStates() {

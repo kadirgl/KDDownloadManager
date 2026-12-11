@@ -530,12 +530,14 @@ final class DownloadStore {
             // Kullanıcı Chrome'un "Farklı kaydet" penceresinde yer seçtiyse dosya tam oraya iner.
             let chosen = request.savePath.flatMap(Self.browserSaveLocation)
             let saveAs = chosen?.name ?? request.saveAs.map(Self.sanitizedFileName).flatMap { $0.isEmpty ? nil : $0 }
-            let name = saveAs ?? request.filename.flatMap { $0.isEmpty ? nil : $0 }
+            // Eklentinin ya da sunucunun verdiği ad görünen ad olarak da temizlenir: ".." gibi bir ad klasörle
+            // birleşince üst klasörü gösteriyordu, çakışmada seçilen "(1)" adı da temizlenmemiş addan türüyordu.
+            let name = saveAs ?? request.filename.map(Self.sanitizedFileName).flatMap { $0.isEmpty ? nil : $0 }
             let item = DownloadItem(url: request.url.trimmingCharacters(in: .whitespacesAndNewlines), fileName: name,
                                     folder: chosen?.folder ?? SettingsKey.downloadFolderURL, forceVideo: request.video == true)
             // Tarayıcının (ya da sunucunun) verdiği ad aria2'ye de verilir; yoksa aria2 adı adresten çıkarıyor
             // ve "/?file=x.dmg" gibi adreslerde dosyaya "index.html" diyordu.
-            item.preferredName = saveAs ?? (item.source == .direct ? name.map(Self.sanitizedFileName).flatMap { $0.isEmpty ? nil : $0 } : nil)
+            item.preferredName = saveAs ?? (item.source == .direct ? name : nil)
             if item.preferredName == nil, item.source == .video,
                let stream = DownloadSource.streamName(for: item.url).map(Self.sanitizedFileName), !stream.isEmpty {
                 // Adı verilmeden eklenen akış listesi ("…/film-adi/master.txt"): yt-dlp başlık olarak "master"
@@ -639,6 +641,15 @@ final class DownloadStore {
 
     /// Klasörde ve listede olmayan bir ad: "Rapor.pdf" → "Rapor (1).pdf". `keepExtension` false ise
     /// (video, yt-dlp uzantıyı kendisi ekliyor) uzantısız döner.
+    /// Yarım dosya temizliğinin sileceği yol gerçekten klasörün içindeki bir dosya mı? removeItem klasörü içeriğiyle
+    /// birlikte siler; ad ".." olsaydı indirme klasörünün üstü (ev klasörü) silinebilirdi.
+    nonisolated static func isPlainFile(_ file: URL, in folder: URL) -> Bool {
+        var isFolder: ObjCBool = false
+        let exists = FileManager.default.fileExists(atPath: file.path, isDirectory: &isFolder)
+        return file.standardizedFileURL.deletingLastPathComponent() == folder.standardizedFileURL
+            && !(exists && isFolder.boolValue)
+    }
+
     func freshName(for name: String, in folder: URL, keepExtension: Bool = true) -> String {
         let ext = (name as NSString).pathExtension
         let base = ext.isEmpty ? name : (name as NSString).deletingPathExtension
@@ -720,7 +731,7 @@ final class DownloadStore {
         if terminating, item.source == .direct {
             let file = item.folder.appendingPathComponent(item.fileName)
             let control = file.appendingPathExtension("aria2")
-            if FileManager.default.fileExists(atPath: control.path) {
+            if FileManager.default.fileExists(atPath: control.path), Self.isPlainFile(file, in: item.folder) {
                 try? FileManager.default.removeItem(at: file)
                 try? FileManager.default.removeItem(at: control)
             }

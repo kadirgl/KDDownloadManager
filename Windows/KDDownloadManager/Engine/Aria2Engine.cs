@@ -388,7 +388,7 @@ public sealed partial class Aria2Engine : IDownloadEngine
     {
         var path = Path.Combine(item.Folder, item.FileName);
         var control = path + ".aria2";
-        return File.Exists(control) ? [path, control] : [];
+        return File.Exists(control) && Store.DownloadStore.IsPlainFile(path, item.Folder) ? [path, control] : [];
     }
 
     static void Delete(IEnumerable<string> files)

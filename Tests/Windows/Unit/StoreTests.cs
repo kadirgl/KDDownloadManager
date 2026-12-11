@@ -298,6 +298,40 @@ public class StoreTests
         finally { File.SetAttributes(path, FileAttributes.Normal); }
     }
 
+    /// <summary>QA phase 4: a name from the extension or the server cannot point outside the download folder; when the
+    /// same name comes a second time, the "(1)" name must come from the cleaned name too.</summary>
+    [Theory]
+    [InlineData("../../kacak.txt")]
+    [InlineData("..\\..\\AppData\\kacak.txt")]
+    [InlineData("C:\\Windows\\kacak.txt")]
+    [InlineData("alt/../../kacak.txt")]
+    [InlineData("..")]
+    [InlineData("\\\\server\\share\\kacak.txt")]
+    public void TraversalNames(string name)
+    {
+        for (var index = 1; index <= 2; index++)
+        {
+            store.Add([new DownloadRequest($"https://a.example/{index}-{Guid.NewGuid()}", name)]);
+            var item = store.Items[0];
+            foreach (var candidate in new[] { item.PreferredName, item.FileName }.OfType<string>())
+            {
+                Assert.True(candidate.IndexOfAny(['/', '\\', ':']) < 0 && !candidate.StartsWith('.'), candidate);
+                Assert.Equal(Path.GetFullPath(item.Folder), Path.GetDirectoryName(Path.GetFullPath(Path.Combine(item.Folder, candidate))));
+            }
+        }
+    }
+
+    [Fact]
+    public void CleanupNeverTouchesFolders()
+    {
+        var folder = TestEnvironment.Scratch();
+        Directory.CreateDirectory(Path.Combine(folder, "alt"));
+        Assert.True(DownloadStore.IsPlainFile(Path.Combine(folder, "a.zip"), folder));
+        Assert.False(DownloadStore.IsPlainFile(Path.Combine(folder, ".."), folder));
+        Assert.False(DownloadStore.IsPlainFile(Path.Combine(folder, "alt"), folder));
+        Assert.False(DownloadStore.IsPlainFile(Path.Combine(folder, "x", "..", "..", "b.zip"), folder));
+    }
+
     /// <summary>QA state machine: invalid transitions must never reach the engine.</summary>
     [Fact]
     public void BulkCommandsRespectStates()

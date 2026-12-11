@@ -426,9 +426,10 @@ final class Aria2Engine: DownloadEngine {
     /// Önceki oturumdan kalmış, bu oturumda aria2'ye hiç verilmemiş bir indirmenin yarım dosyaları.
     /// Yanında aria2 kontrol dosyası (.aria2) yoksa dosya yarım değildir ya da bizim değildir; dokunmuyoruz.
     private static func leftoverFiles(of item: DownloadItem) -> [String] {
-        let path = item.folder.appendingPathComponent(item.fileName).path
-        let control = path + ".aria2"
-        return FileManager.default.fileExists(atPath: control) ? [path, control] : []
+        let file = item.folder.appendingPathComponent(item.fileName)
+        let control = file.path + ".aria2"
+        guard DownloadStore.isPlainFile(file, in: item.folder) else { return [] }
+        return FileManager.default.fileExists(atPath: control) ? [file.path, control] : []
     }
 
     /// Yalnızca aria2'nin bu indirme için bildirdiği dosyaları siler; klasörlere dokunmaz.
