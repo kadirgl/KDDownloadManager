@@ -1,6 +1,6 @@
 # KD Download Manager — QA Test Raporu
 
-**Dal:** `test/qa-pass` (main'den 61 commit; 10 [mac], 19 [win], 32 [shared]). **Temel sürüm:** 1.10.10.
+**Dal:** `test/qa-pass` (main'den 64 commit; 10 [mac], 20 [win], 34 [shared]). **Temel sürüm:** 1.10.10.
 **Ortam:** Mac: macOS 27.2.1, Apple Silicon. Windows: VMware Fusion'da Windows 11 Pro 26300 ARM64 (Türkçe). x64:
 aynı VM'de emülasyonla; gerçek x64 donanım yok (bkz. GitHub Actions).
 **Ayrıntılar:** [BUGS.md](BUGS.md) (her hata: tekrar üretme, kök neden, düzeltme, test), [PARITY.md](PARITY.md)
@@ -9,7 +9,7 @@ aynı VM'de emülasyonla; gerçek x64 donanım yok (bkz. GitHub Actions).
 
 ## Özet
 
-- **33 hata kaydı:** P0 0 · P1 6 · P2 13 · P3 14. **30'u düzeltildi**, her birine regresyon testi ya da prob betiği
+- **35 hata kaydı:** P0 0 · P1 6 · P2 14 · P3 15. **32'si düzeltildi**, her birine regresyon testi ya da prob betiği
   eklendi. Açık kalan 3'ü karar ya da gözlem: KDDM-S-004 (P2), KDDM-S-009 (P3), KDDM-S-014 (P3).
 - **P1'ler (hepsi düzeltildi):**
   - KDDM-S-001: Yazılamayan indirme listesi kaydedildi sayılıyordu.
@@ -23,8 +23,8 @@ aynı VM'de emülasyonla; gerçek x64 donanım yok (bkz. GitHub Actions).
 
   | Paket | Başlangıç (Faz 1) | Şimdi |
   | --- | --- | --- |
-  | Mac (`swift test`, ortak sunucu açık) | 158 | **187/187** (1 bilinen sorun: KDDM-S-004) |
-  | Windows, VM ARM64 (`scripts/win-test.sh`, ortak sunucu açık) | 159/159 | **221/221** |
+  | Mac (`swift test`, ortak sunucu açık) | 158 | **188/188** (1 bilinen sorun: KDDM-S-004) |
+  | Windows, VM ARM64 (`scripts/win-test.sh`, ortak sunucu açık) | 159/159 | **222/222** |
   | Windows mantık katmanı, Mac'te (`dotnet test`) | 145 + 10 atlanan | 190 + 27 atlanan (Windows'a özgü) |
   | Chrome eklentisi (`node --test`, başsız Chrome dahil) | 83 | **83/83** (eklenti kodu bu dalda değişmedi) |
   | Mac arayüzü (XCUITest, `scripts/mac-ui-test.sh`) | yok | **3/3** (üç kez üst üste) |
@@ -115,8 +115,8 @@ sütunundaki her aria2 indirmesi aslında emülasyonla çalışan aria2'yi de s�
 | Satırdan duraklat → ilerleme ve istekler durur → devam → doğru dosya | ✓ | ✓ | ○ |
 | Satırdan sil → "Geri al" → satır kalkar, yarım dosya silinir, istek gitmez | ✓ | ✗→✓ W-014 | ○ |
 
-"○ (CI)": `.github/workflows/tests.yml` x64 runner'da bu testleri koşacak; iş akışı henüz push edilmediği için bir kez
-bile çalışmadı.
+"○ (CI)": `.github/workflows/tests.yml` x64 runner'da bu testleri koşuyor. İlk koşu araçları kuramadan durdu
+(KDDM-W-015); x64 sonucu düzeltmeden sonraki koşuda.
 
 ## Teslim edilenler
 
@@ -126,9 +126,9 @@ bile çalışmadı.
 | Hata ve eşlik kayıtları | `QA/BUGS.md`, `QA/PARITY.md` | Güncel |
 | Otomatik test paketleri | `Tests/Mac` (`swift test`), `Tests/Windows` (`dotnet test`), `Tests/Extension` (`node --test`); hepsi `scripts/test.sh` | Var. Mac SwiftPM paketi olduğu için `xcodebuild test` değil `swift test` |
 | Ortak test sunucusu | `Tests/Server/kdtest_server.py`, `scenarios.json`; kullanım `Tests/README.md` › Ortak test sunucusu | Var |
-| Windows'u Mac'ten test etme | `scripts/win-test.sh [filtre] [--coverage]` | Var; VM'de 221/221, sonuçlar `dist/test-results/` altına TRX olarak geliyor. Kaynaklar git yerine `vm-sync.sh` ile kopyalanıyor (VM'de paylaşılan klasör ve "mac" remote'u yok; kaydedilmemiş değişiklikler de denenebiliyor) |
+| Windows'u Mac'ten test etme | `scripts/win-test.sh [filtre] [--coverage]` | Var; VM'de 222/222, sonuçlar `dist/test-results/` altına TRX olarak geliyor. Kaynaklar git yerine `vm-sync.sh` ile kopyalanıyor (VM'de paylaşılan klasör ve "mac" remote'u yok; kaydedilmemiş değişiklikler de denenebiliyor) |
 | UI otomasyonu | Mac: `Tests/MacUI` (XCUITest, `scripts/mac-ui-test.sh`). Windows: `Tests/WindowsUI` (FlaUI, `scripts/win-test.sh --ui`) | Var; üç akış iki platformda 3/3 (aşağıda) |
-| GitHub Actions | `.github/workflows/tests.yml`: macos-latest (Mac + eklenti), windows-latest x64 (mantık katmanı) | Yazıldı, YAML geçerli; **push edilmedi, hiç çalışmadı** |
+| GitHub Actions | `.github/workflows/tests.yml`: macos-latest (Mac + eklenti), windows-latest x64 (mantık katmanı) | Push edildi (PR #2). İlk koşu iki gerçek hata buldu: KDDM-S-016 (Mac testi), KDDM-W-015 (Windows araç betiği). İkisi düzeltildi |
 | Prob betikleri (Windows arayüzü, çökme, yeniden başlatma, sızıntı, performans) | `Tests/Server/win-*.ps1` | Var; VM'de zamanlanmış görevle |
 
 ### UI otomasyonu
@@ -182,7 +182,7 @@ Bu dal 1.10.10'dan belirgin şekilde daha sağlam (P1: S-001, S-006, S-008, M-00
 
 ### Windows: **Evet, koşullu**
 
-P1 bellek sızıntısı (W-008) ve onun düzeltmesinden doğan gerileme (W-014) dahil Windows'a özgü 14 hatanın hepsi
+P1 bellek sızıntısı (W-008) ve onun düzeltmesinden doğan gerileme (W-014) dahil Windows'a özgü 15 hatanın hepsi
 düzeltildi. Güncelleme uçtan uca çalışıyor.
 
 **Sürümden önce:**
@@ -206,6 +206,6 @@ Bu dalda eklenti kodu değişmedi; 83/83 test geçiyor. Mağazadaki sürümle ay
 1. **KDDM-S-004:** Devamdan önce ETag / Last-Modified denetimi eklensin mi?
 2. **KDDM-S-014:** Hata metni yerine hata kodu saklansın mı? Liste biçimi değişir; önerim ertelemek.
 3. **KDDM-S-009:** Gözlem. aria2'nin sınırlayıcısı; gerçek bağlantıda ölçülmeli.
-4. **Push ve CI'ın ilk koşusu:** Push sizin onayınızla.
+4. **Birleştirme:** PR #2, CI yeşil geçince sizin onayınızla.
 5. **Temizlik:** Bu iş için ayrılan yerler. `~/Downloads/KD-Canli-Test` (802 MB), VM snapshot'ları (~32 GB ve
    ~11 GB), `.build` (2,3 GB). Silmek sizin onayınızla.

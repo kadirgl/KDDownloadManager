@@ -41,6 +41,8 @@
 | KDDM-M-004 | **P1** | Dağıtım | Gömülü aria2c macOS 26, ffmpeg/ffprobe/qjs macOS 27 istiyor; uygulama ve site "macOS 14+" diyor. Eski macOS'ta indirme yapılamaz | Mac (1.10.1–1.10.10) | Düzeltildi: araçlar kaynaktan 14.0 için derleniyor |
 | KDDM-W-013 | P2 | Eşzamanlılık / veri | Başka klasördeki kopya (taşınabilir zip, x64 paket) kurulu uygulamanın yanında aynı listeyle çalışıyor | Windows | Düzeltildi, doğrulandı (Faz 8) |
 | KDDM-W-014 | **P1** | UI / durum | KDDM-W-008 düzeltmesinin gerilemesi: "Link ekle"den dönünce liste yenilenmiyor; silinen satır kalıyor, "Geri al" çıkmıyor, yeni indirmeler görünmüyor | Windows (yalnızca bu dal) | Düzeltildi, doğrulandı (UI otomasyonu) |
+| KDDM-S-016 | P2 | Eşzamanlılık / durum | Duraklat/devam'a art arda hızlı basınca indirme "sırada"da takılı kalıyor (aria2 komutu reddediyor; uygulama bilmiyor) | Mac + Windows | Düzeltildi, doğrulandı (CI buldu) |
+| KDDM-W-015 | P3 | Derleme | `bundle-tools.ps1` ffmpeg dosya adını sürümüyle sabit yazıyor; BtbN "latest"i 9.1'e geçince önbelleksiz her makinede 404 | Windows (derleme) | Düzeltildi (CI buldu) |
 | KDDM-S-015 | P3 | Test altyapısı | Doğrudan `swift test` / `dotnet test` geçici klasörde kök bırakıyor: 1 günde Mac 5,3 GB, VM 8,8 GB | Mac + Windows (testler) | Düzeltildi, doğrulandı (Faz 8) |
 | KDDM-S-013 | P2 | Arama / Türkçe | Türkçe sistemde aramada I/ı/İ eşleşmiyor: "install" "INSTALL.TXT"yi, "istanbul" "ISTANBUL"u bulmuyor | Mac + Windows | Düzeltildi, doğrulandı (Faz 7) |
 | KDDM-W-012 | P2 | Erişilebilirlik | Narrator alt sekmeleri (Devam Eden / Tamamlanan) ve hız düğmesini yalnızca "düğme" diye okuyor | Windows | Düzeltildi, doğrulandı (Faz 7) |
@@ -50,7 +52,7 @@
 | KDDM-S-014 | P3 | Dil | Dil değişince listedeki eski hata mesajları eski dilde kalıyor (metin olarak kaydediliyor) | Mac + Windows | Açık (gözlem) |
 | KDDM-S-009 | P3 | Hız sınırı | İndirmeye özel hız sınırı hedefin %6–14 altında kalıyor (hedef ±%10) | Mac + Windows | Açık (gözlem, aria2) |
 
-**Dağılım:** P0: 0 · P1: 6 · P2: 13 · P3: 14. Açık: 3 (KDDM-S-004, KDDM-S-009, KDDM-S-014).
+**Dağılım:** P0: 0 · P1: 6 · P2: 14 · P3: 15. Açık: 3 (KDDM-S-004, KDDM-S-009, KDDM-S-014).
 
 ---
 
@@ -629,6 +631,39 @@
   biten indirmenin Tamamlanan sekmesinde göründüğünü de denetliyor.
 - **Mac:** Hayır. SwiftUI liste mağazayı doğrudan izliyor, sayfa yeniden kullanımı ve yenileme bayrağı yok; Mac iptal
   testi (`Tests/MacUI`) aynı akışı sınıyor.
+
+## KDDM-S-016: Hızlı duraklat/devam indirmeyi "sırada"da bırakıyor
+
+- **Platform:** Mac + Windows (aynı mantık). **Önem:** P2. İndirme kendiliğinden sürmüyor; kullanıcı bir kez daha
+  duraklatıp devam ettirince düzeliyor. Tersi de olabiliyor: "Duraklatıldı" görünürken arkada inmeye devam ediyor.
+- **Nasıl bulundu:** GitHub Actions'ın ilk koşusu (macos-latest). `rapidPauseResume` (30 ms aralıkla 20 basış) 90 sn
+  sonra hâlâ `.queued` idi. Yerelde geçiyordu.
+- **Tekrar üretme:** Aynı test aralıksız basışla. Mac'te 8 denemenin 5–6'sı takıldı: durum `.queued`, bayt sayısı
+  sabit (6,8–8,1 MB / 12 MB). Windows'ta (VM) 3 turun 2.'sinde takıldı.
+- **Kök neden:** aria2, önceki komut işlenirken gelen komutu reddediyor. RPC yanıtları kaydedilince görüldü: 13
+  `unpause` ve 11 `forcePause` "cannot be unpaused/paused now" hatası aldı. `send` hataları sessizce yutuyor. Durum
+  sorgusu da aria2 "paused" derken kullanıcı duraklatmamışsa bunu "devam komutu yolda" sayıp `.queued` gösteriyor;
+  komut yeniden gönderilmediği için sonsuza kadar öyle kalıyordu (`Aria2Engine.apply` / `Apply`).
+- **Düzeltme:** Durum sorgusu kullanıcının isteğini esas alıyor. aria2'deki durum istenenden farklıysa komut
+  yeniden gönderiliyor: duraklatılmışken "active/waiting" ise `forcePause`, duraklatılmamışken "paused" ise `unpause`.
+  Henüz işlenmemiş bir komutu ikinci kez göndermek zararsız.
+- **Regresyon testi:**
+  - Mac `burstPauseResume` (4 tur): 21 basış → gerçekten durur; 21 basış daha → tamamlanır, SHA-256 doğru. Düzeltmesiz
+    başarısız (6 sorun), düzeltmeyle geçiyor.
+  - Windows `BurstPauseResume` (3 tur): düzeltmesiz 2. turda "Queued, 5324800 bytes", düzeltmeyle geçiyor.
+
+## KDDM-W-015: Windows araç betiği ffmpeg sürümünü sabit yazıyordu
+
+- **Platform:** Windows derlemesi. **Önem:** P3: sürüm derlemesi önbelleksiz makinede kırılıyor; uygulama etkilenmiyor.
+- **Nasıl bulundu:** GitHub Actions windows-latest: `ffmpeg-n9.0-latest-win64-gpl-shared-9.0.zip` 404. VM'de önbellek
+  olduğu için görünmüyordu.
+- **Kök neden:** `bundle-tools.ps1` "latest" sürümünden indiriyor ama dosya adını `n9.0` ile sabit yazıyordu. BtbN
+  "latest"i yeni ffmpeg sürümüne geçirince eskisinin dosyalarını kaldırıyor (şimdi 8.1 ve 9.1 var).
+- **Düzeltme:** Dosya adı sürümün `checksums.sha256` listesinden seçiliyor: mimariye uyan en yeni kararlı `nX.Y`.
+  `master` derlemeleri seçilmiyor. Seçilen ad derleme çıktısına yazılıyor. Hash denetimi aynı.
+- **Doğrulama:** Seçim kodu VM'de gerçek listeyle çalıştırıldı: win64 ve winarm64 için 9.1 seçti. Tam indirme CI'da
+  (yerelde ikili dosya indirilmedi).
+- **Mac:** Hayır. Mac araçları sabit sürümlerle kaynaktan derleniyor (`build-tools.sh`).
 
 ## KDDM-S-015: Testler geçici klasörde kök bırakıyordu
 

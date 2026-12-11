@@ -101,7 +101,7 @@ import sys, xml.etree.ElementTree as ET
 ns = {"t": "http://microsoft.com/schemas/VisualStudio/TeamTest/2010"}
 root = ET.parse(sys.argv[1]).getroot()
 c = root.find(".//t:ResultSummary/t:Counters", ns).attrib
-print(f"✓ Windows (ARM64{', arayüz' if 'ui' in sys.argv[1].rsplit('/', 1)[-1] else ''}): {c['passed']} geçti, {c['failed']} başarısız, {int(c['total']) - int(c['executed'])} atlandı / {c['total']}")
+print(f"{'✓' if c['failed'] == '0' else '✗'} Windows (ARM64{', arayüz' if 'ui' in sys.argv[1].rsplit('/', 1)[-1] else ''}): {c['passed']} geçti, {c['failed']} başarısız, {int(c['total']) - int(c['executed'])} atlandı / {c['total']}")
 for r in root.iterfind(".//t:UnitTestResult[@outcome='Failed']", ns):
     print("  ✘", r.get("testName"))
     message = r.find(".//t:Message", ns)
