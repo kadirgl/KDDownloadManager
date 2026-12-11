@@ -24,8 +24,12 @@ public sealed class ListPage : UserControl
     DownloadCategory? railCategory;
     readonly Border railCard;
     readonly Grid summary = new();
-    readonly StackPanel rows = new() { Spacing = 8 };
+    /// <summary>The download cards. Virtualized (QA phase 6): only the rows on screen (plus a small margin) exist; a
+    /// StackPanel built all of them, ~0.6 s and ~120 MB for 490 completed downloads.</summary>
+    readonly ItemsRepeater rows = new() { Layout = new StackLayout { Spacing = 8 } };
     readonly ScrollViewer scroll;
+    /// <summary>What the rows show, in order: the downloads, and the hint under the Completed list.</summary>
+    List<object> rowsSource = new();
     readonly Grid content = new();
     readonly Grid emptyHost = new();
     readonly StackPanel tabs = new() { Orientation = Orientation.Horizontal, Spacing = 2 };
@@ -54,7 +58,7 @@ public sealed class ListPage : UserControl
         layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // bottom bar
 
         layout.Children.Add(Header(L.T("KD Download Manager"), null,
-            Ui.IconButton("", L.T("Link ekle (Ctrl+N)"), () => store.Route = Route.AddLink, 38),
+            Ui.IconButton("", L.T("Link ekle (Ctrl+N)"), () => store.Route = Route.AddLink, 38, id: "AddLink"),
             Ui.IconButton("", L.T("Ayarlar (Ctrl+,)"), () => store.Route = Route.Settings, 38)));
 
         banners.Margin = new Thickness(Theme.Margin, 0, Theme.Margin, 0);
@@ -82,6 +86,7 @@ public sealed class ListPage : UserControl
         rows.Margin = new Thickness(Theme.Margin, 2, Theme.Margin, 12);
         completedHint.HorizontalAlignment = HorizontalAlignment.Center;
         completedHint.Margin = new Thickness(0, 4, 0, 0);
+        rows.ItemTemplate = new RowFactory(this);
         scroll = new ScrollViewer { Content = rows, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         content.Children.Add(scroll);
         content.Children.Add(emptyHost);
@@ -140,6 +145,9 @@ public sealed class ListPage : UserControl
             store.PropertyChanged += OnStoreChanged;
             AppUpdater.Shared.Changed += ScheduleRefresh;
             slowTimer.Start();
+            // The panel shows the same page again on its next opening (KDDM-W-008): start it as a new one would.
+            if (search != null && search.Text != store.SearchText) search.Text = store.SearchText;
+            scroll.ChangeView(null, 0, null, true);
             Refresh();
             Focus(FocusState.Programmatic);
         };
@@ -150,6 +158,9 @@ public sealed class ListPage : UserControl
             AppUpdater.Shared.Changed -= ScheduleRefresh;
             slowTimer.Stop();
             refreshTimer.Stop();
+            // The page is shown again later (KDDM-W-008). A refresh still pending here never ran: left set, every later
+            // ScheduleRefresh returned early and the list stopped following the store (KDDM-W-014).
+            refreshPending = false;
         };
     }
 
@@ -191,6 +202,15 @@ public sealed class ListPage : UserControl
 
     void Refresh()
     {
+#if DEBUG
+        var timer = System.Diagnostics.Stopwatch.StartNew();
+        try { RefreshAll(); }
+        finally { PerfLog.Add("refresh", timer.Elapsed.TotalMilliseconds, store.Items.Count, views.Count); }
+    }
+
+    void RefreshAll()
+    {
+#endif
         RefreshBanners();
         var tabHasItems = store.Items.Any(i => store.Tab.Includes(i.Status));
         RefreshSearch(tabHasItems);
@@ -311,6 +331,7 @@ public sealed class ListPage : UserControl
             };
             Ui.Paint(chip, selected ? Ui.Look.Accent : Ui.Look.Clear);
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(chip, L.F("%@, %lld dosya", category.Title(), count));
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetItemStatus(chip, selected ? L.T("Seçili") : "");
             var captured = category;
             chip.Click += (_, _) => store.Category = captured;
             rail.Children.Add(chip);
@@ -392,16 +413,41 @@ public sealed class ListPage : UserControl
             emptyHost.Children.Add(store.Tab == ListTab.Completed && store.SearchText.Trim().Length > 0 ? NoResults() : EmptyCategory());
         scroll.Visibility = visible.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
 
-        foreach (var gone in views.Keys.Where(id => !visible.Any(i => i.Id == id)).ToList()) views.Remove(gone);
-        var wanted = visible.Select(item => (UIElement)(views.TryGetValue(item.Id, out var view) ? view : views[item.Id] = new RowView(store, item))).ToList();
+        var wanted = visible.Select(item => (object)item).ToList();
         if (store.Tab == ListTab.Completed && wanted.Count > 0) wanted.Add(completedHint);
-        // Rebuilt only when the order changes: taking a row out of the tree closes its open menu.
-        if (!rows.Children.SequenceEqual(wanted))
+        // Reset only when the order changes: taking a row out of the tree closes its open menu.
+        if (!rowsSource.SequenceEqual(wanted))
         {
-            rows.Children.Clear();
-            foreach (var view in wanted) rows.Children.Add(view);
+            rowsSource = wanted;
+            rows.ItemsSource = rowsSource;
         }
         foreach (var (id, view) in views) view.Selected = store.Selection == id;
+    }
+
+    /// <summary>Gives the list a row when one comes on screen and takes it back when it leaves. Rows are kept in a
+    /// pool and shown again for other downloads: the list only ever has about a screenful of them (KDDM-W-007).</summary>
+    sealed class RowFactory(ListPage page) : IElementFactory
+    {
+        readonly Stack<RowView> pool = new();
+
+        public UIElement GetElement(ElementFactoryGetArgs args)
+        {
+            if (args.Data is not DownloadItem item) return page.completedHint;
+            var view = pool.Count > 0 ? pool.Pop() : new RowView(page.store, item);
+            view.Show(item);
+            view.Selected = page.store.Selection == item.Id;
+            page.views[item.Id] = view;
+            return view;
+        }
+
+        public void RecycleElement(ElementFactoryRecycleArgs args)
+        {
+            (args.Parent as Panel)?.Children.Remove(args.Element);
+            if (args.Element is not RowView view) return;
+            if (page.views.GetValueOrDefault(view.Item.Id) == view) page.views.Remove(view.Item.Id);
+            view.Hide();
+            pool.Push(view);
+        }
     }
 
     UIElement EmptyList()
@@ -502,6 +548,10 @@ public sealed class ListPage : UserControl
             };
             Ui.Paint(button, selected ? Ui.Look.Accent : Ui.Look.Clear);
             ToolTipService.SetToolTip(button, tab == ListTab.Active ? L.T("Devam Eden (Ctrl+1)") : L.T("Tamamlanan (Ctrl+2)"));
+            // The content is icons and text in panels, which UI Automation does not turn into a name: Narrator read
+            // only "button" (QA phase 7, KDDM-W-012). Mac reads the title and count.
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, count > 0 ? L.F("%@, %lld dosya", tab.Title(), count) : tab.Title());
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetItemStatus(button, selected ? L.T("Seçili") : "");
             var captured = tab;
             button.Click += (_, _) => store.Tab = captured;
             tabs.Children.Add(button);
@@ -513,6 +563,7 @@ public sealed class ListPage : UserControl
         if (Settings.GlobalLimitEnabled)
             texts.Children.Add(Ui.Text(L.F("Sınır %lld MB/sn", (long)Settings.GlobalLimitMB), 10.5, FontWeights.Medium, Theme.SecondaryText));
         speedButton.Content = Ui.Row(8, texts, Ui.Icon("", 13, Settings.GlobalLimitEnabled ? Theme.AccentBrush() : Theme.SecondaryText));
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(speedButton, L.F("Toplam indirme hızı %@", ByteFormat.Speed(store.DisplaySpeed)));
         ToolTipService.SetToolTip(speedButton, Settings.GlobalLimitEnabled
             ? L.F("Toplam indirme hızı · sınır %lld MB/sn — değiştirmek için tıklayın", (long)Settings.GlobalLimitMB)
             : L.T("Toplam indirme hızı — hız sınırı koymak için tıklayın"));
@@ -591,7 +642,8 @@ public sealed class ListPage : UserControl
                 var next = index < 0 ? (key == VirtualKey.Down ? 0 : visible.Count - 1) : Math.Clamp(index + (key == VirtualKey.Down ? 1 : -1), 0, visible.Count - 1);
                 store.Selection = visible[next].Id;
                 Refresh();
-                views.GetValueOrDefault(visible[next].Id)?.StartBringIntoView();
+                // The row may not exist yet (off screen): the list makes it, then scrolls to it.
+                rows.GetOrCreateElement(next).StartBringIntoView();
                 return true;
             }
             case VirtualKey.Space when selected != null && !selected.IsCompleted:

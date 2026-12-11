@@ -258,7 +258,15 @@ public sealed class DownloadItem : INotifyPropertyChanged
         Speed = speed;
     }
 
+    /// <summary>The name taken from the address is cleaned: a magnet's "dn=../../x" or a percent-encoded "/" pointed
+    /// outside the folder once combined with it ("Delete with file" and the completion checks build the path from it).</summary>
     public static string SuggestedName(string url, DownloadSource source)
+    {
+        var name = Store.DownloadStore.SanitizedFileName(RawName(url, source));
+        return name.Length > 0 ? name : source == DownloadSource.Torrent ? "Torrent" : L.T("İndirme");
+    }
+
+    static string RawName(string url, DownloadSource source)
     {
         switch (source)
         {

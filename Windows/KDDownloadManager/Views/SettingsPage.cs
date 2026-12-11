@@ -365,7 +365,7 @@ public sealed class SettingsPage : UserControl
             rows.Children.Add(new Bar { Value = d2.Progress, Fill = Theme.AccentBrush() });
         if (state is AppUpdater.UpdateState.Available av)
         {
-            if (av.Release.Notes.Length > 0) rows.Children.Add(Ui.Secondary(av.Release.Notes.Length > 600 ? av.Release.Notes[..600] + "…" : av.Release.Notes, 11.5, wrap: true));
+            if (ReleaseNotes(av.Release.Notes) is { } notes) rows.Children.Add(notes);
             rows.Children.Add(Ui.Secondary(L.T("Süren indirmeler uygulama yeniden açılınca kaldıkları yerden devam eder."), 11.5, wrap: true));
         }
         rows.Children.Add(Ui.Divider());
@@ -374,5 +374,22 @@ public sealed class SettingsPage : UserControl
             ? L.T("Yeni sürümler GitHub'dan indirilir ve kurulmadan önce imzası doğrulanır. Mağazadan kurulan tarayıcı eklentisini tarayıcı kendisi günceller.")
             : L.T("Yeni sürümler GitHub'dan indirilir ve kurulmadan önce imzası doğrulanır. Tarayıcı eklentisi de uygulamayla birlikte güncellenir."), 11.5, wrap: true));
         return Section(L.T("Uygulama güncellemesi"), rows);
+    }
+
+    /// <summary>Release notes as on macOS: headings and **spans** bold, items "•"; long notes scroll in a 120 px box
+    /// (KDDM-W-009: shown as raw Markdown before).</summary>
+    static FrameworkElement? ReleaseNotes(string notes)
+    {
+        var lines = AppUpdater.DisplayNotes(notes);
+        if (lines.Count == 0) return null;
+        var text = Ui.Secondary("", 11.5, wrap: true);
+        text.IsTextSelectionEnabled = true;
+        for (var n = 0; n < lines.Count; n++)
+        {
+            if (n > 0) text.Inlines.Add(new Microsoft.UI.Xaml.Documents.LineBreak());
+            foreach (var (part, bold) in lines[n])
+                text.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = part, FontWeight = bold ? FontWeights.SemiBold : FontWeights.Normal });
+        }
+        return new ScrollViewer { Content = text, MaxHeight = 120, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
     }
 }

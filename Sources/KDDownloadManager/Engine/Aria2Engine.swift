@@ -83,7 +83,7 @@ final class Aria2Engine: DownloadEngine {
         autoRetries[item.id] = nil
         guard item.status == .paused, let gid = gids[item.id] else {
             // Hata almış ya da önceki oturumdan kalmış: yeniden ekle;
-            // --continue ve .aria2 kontrol dosyası sayesinde kaldığı yerden devam eder.
+            // .aria2 kontrol dosyası sayesinde kaldığı yerden devam eder.
             if let old = gids.removeValue(forKey: item.id) {
                 send("aria2.removeDownloadResult", [.string(old)])
             }
@@ -316,9 +316,17 @@ final class Aria2Engine: DownloadEngine {
         }
 
         let state = status["status"]?.stringValue
-        // Duraklatma komutu henüz işlenmediyse "active" görebiliriz; kullanıcının isteği geçerli.
-        if pausedByUser.contains(item.id), state == "active" || state == "waiting" {
-            return
+        // Kullanıcının istediği durum geçerli. aria2 duraklatma ya da devam komutunu reddetmiş olabilir: art arda
+        // basılınca önceki komut işlenirken "cannot be paused/unpaused now" diyor ve indirme ya da durma tersine
+        // takılı kalıyordu (KDDM-S-016). Durum istenenden farklıysa komutu yeniden gönder; henüz işlenmemişse de
+        // ikinci kez göndermek zararsız.
+        if pausedByUser.contains(item.id) {
+            if state == "active" || state == "waiting" {
+                send("aria2.forcePause", [.string(gid)])
+                return
+            }
+        } else if state == "paused" {
+            send("aria2.unpause", [.string(gid)])
         }
 
         switch state {
@@ -327,7 +335,7 @@ final class Aria2Engine: DownloadEngine {
         case "waiting":
             item.setStatus(.queued)
         case "paused":
-            // Devam komutu henüz işlenmediyse eski "paused" cevabı gelebilir; sırada say.
+            // Devam komutu henüz işlenmediyse (ya da az önce yeniden gönderildiyse) "paused" gelebilir; sırada say.
             item.setStatus(pausedByUser.contains(item.id) ? .paused : .queued)
         case "error":
             if retryWithSingleConnection(item, status: status) { return }
@@ -345,6 +353,12 @@ final class Aria2Engine: DownloadEngine {
             item.downloadedBytes = item.totalBytes
             item.destination = roots[item.id].map { URL(fileURLWithPath: $0) }
             detailsKnown.remove(gid)
+            // Yarım dosya indirme sürerken silindiyse aria2 silinen dosyaya yazmayı sürdürüp "bitti" diyor;
+            // listede açılamayan bir "tamamlandı" satırı kalmasın.
+            if let destination = item.destination, !FileManager.default.fileExists(atPath: destination.path) {
+                item.setStatus(.failed(String(localized: "İndirilen dosya bulunamadı; indirme sürerken silinmiş ya da taşınmış olabilir")))
+                return
+            }
             item.setStatus(.completed)
         default:
             break
@@ -370,7 +384,7 @@ final class Aria2Engine: DownloadEngine {
         let attempt = autoRetries[item.id, default: 0]
         guard item.source == .direct, attempt < Self.retryDelays.count,
               Self.connectionErrorCodes.contains(code) || message.contains("No URI available"),
-              !Self.isPermanentHTTPError(message) else { return false }
+              !Self.isPermanentHTTPError(message), !ErrorText.isCertificateError(message) else { return false }
         autoRetries[item.id] = attempt + 1
         singleConnection.insert(item.id)
         if let old = gids.removeValue(forKey: item.id) {
@@ -420,9 +434,10 @@ final class Aria2Engine: DownloadEngine {
     /// Önceki oturumdan kalmış, bu oturumda aria2'ye hiç verilmemiş bir indirmenin yarım dosyaları.
     /// Yanında aria2 kontrol dosyası (.aria2) yoksa dosya yarım değildir ya da bizim değildir; dokunmuyoruz.
     private static func leftoverFiles(of item: DownloadItem) -> [String] {
-        let path = item.folder.appendingPathComponent(item.fileName).path
-        let control = path + ".aria2"
-        return FileManager.default.fileExists(atPath: control) ? [path, control] : []
+        let file = item.folder.appendingPathComponent(item.fileName)
+        let control = file.path + ".aria2"
+        guard DownloadStore.isPlainFile(file, in: item.folder) else { return [] }
+        return FileManager.default.fileExists(atPath: control) ? [file.path, control] : []
     }
 
     /// Yalnızca aria2'nin bu indirme için bildirdiği dosyaları siler; klasörlere dokunmaz.

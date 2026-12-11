@@ -195,6 +195,7 @@ public sealed class DownloadStore : INotifyPropertyChanged
                         continue;
                     }
                     AddMissingExtension(item);
+                    if (item.Destination is { } destination) MarkOfTheWeb.Apply(destination, item.Url);
                     item.CompletedAt ??= DateTimeOffset.Now;
                     finished = true;
                     Notifier.DownloadFinished(item);
@@ -326,6 +327,25 @@ public sealed class DownloadStore : INotifyPropertyChanged
         catch { return false; }
     }
 
+    /// <summary>
+    /// Search of the Completed list: case-insensitive, and I, İ, ı and i count as the same letter. With the system's
+    /// casing alone a Turkish system did not find "INSTALL.TXT" for "install" (I ↔ ı) and an English one did not find
+    /// "İstanbul.pdf" for "istanbul" (QA phase 7, KDDM-S-013).
+    /// </summary>
+    public static bool MatchesSearch(string text, string query) =>
+        FoldI(text).Contains(FoldI(query), StringComparison.CurrentCultureIgnoreCase);
+
+    /// <summary>Composed form (a name from a Mac may carry "İ" as I + combining dot), then every kind of i as "i".</summary>
+    static string FoldI(string text)
+    {
+        var composed = text.Normalize(System.Text.NormalizationForm.FormC);
+        return string.Create(composed.Length, composed, (span, source) =>
+        {
+            for (var n = 0; n < source.Length; n++)
+                span[n] = source[n] is 'I' or 'İ' or 'ı' ? 'i' : source[n];
+        });
+    }
+
     public List<DownloadItem> VisibleItems
     {
         get
@@ -334,8 +354,7 @@ public sealed class DownloadStore : INotifyPropertyChanged
             if (Tab != ListTab.Completed) return filtered;
             var query = SearchText.Trim();
             var found = query.Length == 0 ? filtered : filtered.Where(i =>
-                i.FileName.Contains(query, StringComparison.CurrentCultureIgnoreCase)
-                || (DownloadSources.Host(i.Url) ?? "").Contains(query, StringComparison.CurrentCultureIgnoreCase)).ToList();
+                MatchesSearch(i.FileName, query) || MatchesSearch(DownloadSources.Host(i.Url) ?? "", query)).ToList();
             return CompletedSort switch
             {
                 CompletedSort.Name => found.OrderBy(i => i.FileName, StringComparer.Create(L.Culture, true)).ToList(),
@@ -413,7 +432,9 @@ public sealed class DownloadStore : INotifyPropertyChanged
             // The user picked a place in Chrome's "Save as" dialog: the file goes exactly there.
             var chosen = request.SavePath is { } path ? BrowserSaveLocation(path) : null;
             var saveAs = chosen?.Name ?? (request.SaveAs is { } s && SanitizedFileName(s) is { Length: > 0 } clean ? clean : null);
-            var name = saveAs ?? (string.IsNullOrEmpty(request.Filename) ? null : request.Filename);
+            // The name from the extension or the server is cleaned as the shown name too: ".." pointed at the parent
+            // folder once combined with the folder, and the "(1)" name for a clash came from the uncleaned name.
+            var name = saveAs ?? (request.Filename is { } given && SanitizedFileName(given) is { Length: > 0 } cleaned ? cleaned : null);
             var item = new DownloadItem(request.Url.Trim(), name, folder: chosen?.Folder, forceVideo: request.Video == true);
             if (chosen is { } place)
             {
@@ -425,7 +446,7 @@ public sealed class DownloadStore : INotifyPropertyChanged
                     && string.Equals(other.FileName, place.Name, StringComparison.OrdinalIgnoreCase));
                 if (File.Exists(target) && !stillDownloading) RecycleBin.Send(target);
             }
-            item.PreferredName = saveAs ?? (item.Source == DownloadSource.Direct && name != null && SanitizedFileName(name) is { Length: > 0 } n ? n : null);
+            item.PreferredName = saveAs ?? (item.Source == DownloadSource.Direct ? name : null);
             // A stream playlist added without a name (".../film-adi/master.txt"): yt-dlp's title would be "master"; the name
             // comes from the meaningful part of the address or the site.
             if (item.PreferredName == null && item.Source == DownloadSource.Video
@@ -520,6 +541,9 @@ public sealed class DownloadStore : INotifyPropertyChanged
 
     public void TogglePause(DownloadItem item)
     {
+        // A click from the old row of a download no longer in the list (cancelled, or deleted and waiting for undo)
+        // must not restart it in the engine; the file kept downloading without showing in the list.
+        if (!Items.Any(i => i.Id == item.Id)) return;
         switch (item.Status.Kind)
         {
             case StatusKind.Downloading or StatusKind.Queued or StatusKind.Processing: engine.Pause(item); break;
@@ -579,7 +603,7 @@ public sealed class DownloadStore : INotifyPropertyChanged
         {
             var file = Path.Combine(item.Folder, item.FileName);
             var control = file + ".aria2";
-            if (File.Exists(control))
+            if (File.Exists(control) && IsPlainFile(file, item.Folder))
             {
                 try { File.Delete(file); File.Delete(control); } catch { }
             }
@@ -647,8 +671,8 @@ public sealed class DownloadStore : INotifyPropertyChanged
         if (archive == null) return;
         var json = archive.Encode(Items);
         if (json == lastSaved) return;
-        archive.Write(json);
-        lastSaved = json;
+        // Not written: not saved; the autosave tries again on its next round.
+        if (archive.Write(json)) lastSaved = json;
     }
 
     // MARK: Helpers
@@ -682,10 +706,31 @@ public sealed class DownloadStore : INotifyPropertyChanged
 
     public static string SanitizedFileName(string name)
     {
-        var cleaned = new string(name.Select(c => Invalid.Contains(c) || char.IsControl(c) ? '-' : c).ToArray()).Trim().Trim('.').Trim();
-        var reserved = new[] { "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "LPT1", "LPT2", "LPT3" };
-        if (reserved.Contains(Path.GetFileNameWithoutExtension(cleaned).ToUpperInvariant())) cleaned = "_" + cleaned;
+        // Format characters (Cf) too, as on macOS: the right-to-left override shows "fatura\u202Efdp.exe" as
+        // "faturaexe.pdf", zero-width marks are invisible.
+        var cleaned = new string(name.Select(c => Invalid.Contains(c) || char.IsControl(c)
+            || char.GetUnicodeCategory(c) == System.Globalization.UnicodeCategory.Format ? '-' : c).ToArray()).Trim().Trim('.').Trim();
+        if (IsReservedDeviceName(cleaned)) cleaned = "_" + cleaned;
         return LimitedFileName(cleaned);
+    }
+
+    /// <summary>Device names Windows opens instead of a file: CON, PRN, AUX, NUL, CONIN$, CONOUT$, COM1-9, LPT1-9 and
+    /// the superscript ¹²³ forms, with any extension ("nul.tar.gz") and trailing spaces ("aux .mp4").</summary>
+    static readonly HashSet<string> ReservedDeviceNames = new(
+        new[] { "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$" }
+            .Concat(new[] { "COM", "LPT" }.SelectMany(port => "123456789\u00B9\u00B2\u00B3".Select(digit => port + digit))),
+        StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Is the path the partial-file cleanup would delete really a file inside the folder? With a name like ".."
+    /// it would have been the download folder's parent.</summary>
+    public static bool IsPlainFile(string file, string folder) =>
+        string.Equals(Path.GetDirectoryName(Path.GetFullPath(file)), Path.GetFullPath(folder).TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase)
+        && !Directory.Exists(file);
+
+    public static bool IsReservedDeviceName(string name)
+    {
+        var dot = name.IndexOf('.');
+        return ReservedDeviceNames.Contains((dot < 0 ? name : name[..dot]).TrimEnd(' '));
     }
 
     /// <summary>Leaves room for ".aria2"/".part" and the folder path (MAX_PATH); keeps the extension.</summary>
@@ -695,7 +740,8 @@ public sealed class DownloadStore : INotifyPropertyChanged
         var ext = Path.GetExtension(name);
         if (ext.Length > 12) ext = "";
         var stem = name[..^ext.Length];
-        return stem[..Math.Max(1, maxChars - ext.Length)].Trim() + ext;
+        // Windows drops a trailing dot or space silently; the file would not be where the list says.
+        return stem[..Math.Max(1, maxChars - ext.Length)].Trim().TrimEnd('.').TrimEnd() + ext;
     }
 
     public static List<string> ParseLinks(string text) =>

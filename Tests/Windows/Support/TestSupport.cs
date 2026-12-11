@@ -14,9 +14,34 @@ namespace KDDownloadManager.Tests;
 /// </summary>
 public static class TestEnvironment
 {
+    /// <summary>
+    /// <c>scripts/test.sh</c> gives its own folder (KD_TEST_ROOT) and deletes it. A plain <c>dotnet test</c> uses the
+    /// temp folder; that root is deleted when the process exits and leftovers of earlier runs are swept at start
+    /// (QA phase 8, KDDM-S-015: 51 roots, 8.8 GB on the VM in a day).
+    /// </summary>
     public static readonly string Root = Environment.GetEnvironmentVariable("KD_TEST_ROOT") is { Length: > 0 } root
         ? Path.Combine(root, "windows")
-        : Path.Combine(Path.GetTempPath(), "KDDownloadManagerTests-win-" + Environment.ProcessId);
+        : Path.Combine(Path.GetTempPath(), RootPrefix + Environment.ProcessId);
+
+    public const string RootPrefix = "KDDownloadManagerTests-win-";
+
+    /// <summary>Deletes the test roots in <paramref name="parent"/> whose process is no longer running.</summary>
+    public static void SweepStale(string parent)
+    {
+        foreach (var dir in Directory.EnumerateDirectories(parent, RootPrefix + "*"))
+        {
+            if (!int.TryParse(Path.GetFileName(dir)[RootPrefix.Length..], out var pid) || pid == Environment.ProcessId) continue;
+            try
+            {
+                // Windows reuses process ids quickly: a process that started after the folder was made is not its owner.
+                using var process = System.Diagnostics.Process.GetProcessById(pid);
+                if (process.StartTime <= Directory.GetCreationTime(dir).AddSeconds(5)) continue;
+            }
+            catch (ArgumentException) { } // not running
+            catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { continue; } // can't tell: keep
+            try { Directory.Delete(dir, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+    }
 
     public const int BridgePort = 47_691;
 
@@ -25,6 +50,14 @@ public static class TestEnvironment
     [ModuleInitializer]
     internal static void Prepare()
     {
+        if (Environment.GetEnvironmentVariable("KD_TEST_ROOT") is not { Length: > 0 })
+        {
+            SweepStale(Path.GetTempPath());
+            AppDomain.CurrentDomain.ProcessExit += (_, _) =>
+            {
+                try { Directory.Delete(Root, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            };
+        }
         Directory.CreateDirectory(Downloads);
         Environment.SetEnvironmentVariable("KD_SUPPORT_DIR", Path.Combine(Root, "Support"));
         Environment.SetEnvironmentVariable("KD_DOWNLOAD_FOLDER", Downloads);
@@ -212,5 +245,42 @@ public sealed class TestServer : IDisposable
             data[i] = (byte)(value >> 16);
         }
         return data;
+    }
+}
+
+/// <summary>
+/// Runs async test code on one dedicated thread with its own SynchronizationContext, the way the app runs the engines
+/// on the UI thread (Program.SafeContext): every await resumes on that thread, so engine state is never touched from
+/// two threads at once.
+/// </summary>
+public static class UiThread
+{
+    sealed class Pump : SynchronizationContext
+    {
+        readonly BlockingCollection<(SendOrPostCallback Callback, object? State)> queue = new();
+        public override void Post(SendOrPostCallback d, object? state) { try { queue.Add((d, state)); } catch (InvalidOperationException) { } }
+        public override void Send(SendOrPostCallback d, object? state) => throw new NotSupportedException();
+        public override SynchronizationContext CreateCopy() => this;
+        public void Complete() => queue.CompleteAdding();
+        public void Run() { foreach (var (callback, state) in queue.GetConsumingEnumerable()) callback(state); }
+    }
+
+    public static Task Run(Func<Task> body)
+    {
+        var done = new TaskCompletionSource();
+        var thread = new Thread(() =>
+        {
+            var pump = new Pump();
+            SynchronizationContext.SetSynchronizationContext(pump);
+            Task task;
+            try { task = body(); }
+            catch (Exception error) { done.SetException(error); return; }
+            task.ContinueWith(_ => pump.Complete(), TaskScheduler.Default);
+            pump.Run();
+            if (task.Exception is { } failure) done.SetException(failure.InnerExceptions);
+            else done.SetResult();
+        }) { IsBackground = true, Name = "test UI thread" };
+        thread.Start();
+        return done.Task;
     }
 }

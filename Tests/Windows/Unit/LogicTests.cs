@@ -138,6 +138,66 @@ public class FileNameTests
         Assert.Equal("_nul", DownloadStore.SanitizedFileName("nul"));
     }
 
+    /// <summary>QA phase 2 edge cases: "." and ".." are the folder itself/its parent; the right-to-left override
+    /// (U+202E) shows "fatura\u202Efdp.exe" as "faturaexe.pdf" and hides the real extension; zero-width marks are
+    /// invisible. Windows also drops a trailing dot or space silently, so the file would not be where we expect.</summary>
+    [Fact]
+    public void SanitizeEdgeCases()
+    {
+        foreach (var name in new[] { ".", "..", " . ", "...." })
+            Assert.Equal("", DownloadStore.SanitizedFileName(name));
+        foreach (var mark in new[] { '\u202E', '\u202D', '\u2066', '\u200B', '\u200F', '\uFEFF' })
+            Assert.DoesNotContain(mark, DownloadStore.SanitizedFileName("fatura" + mark + "fdp.exe"));
+        Assert.Equal("Çığ Öğüş İı.mp4", DownloadStore.SanitizedFileName("Çığ Öğüş İı.mp4"));
+        Assert.Equal("Film 🎬 (2024).mkv", DownloadStore.SanitizedFileName("Film 🎬 (2024).mkv"));
+        // Cut at the limit right after a dot, no usable extension: must not end with "." or " ".
+        var cut = DownloadStore.SanitizedFileName(new string('a', 149) + ". " + new string('b', 30));
+        Assert.True(cut.Length <= 150);
+        Assert.False(cut.EndsWith('.') || cut.EndsWith(' '), cut);
+    }
+
+    [Fact]
+    public void MarkOfTheWebOrigin()
+    {
+        Assert.Equal("https://cdn.example/a/b.exe", MarkOfTheWeb.CleanedOrigin("https://ali:gizli@cdn.example/a/b.exe?token=xyz#x"));
+        Assert.Null(MarkOfTheWeb.CleanedOrigin("magnet:?xt=urn:btih:abc"));
+    }
+
+    /// <summary>The mark is an NTFS stream: on a finished file and on every file in a finished folder (torrent).</summary>
+    [WindowsFact]
+    public void MarkOfTheWebIsWritten()
+    {
+        var folder = TestEnvironment.Scratch();
+        var inner = Directory.CreateDirectory(Path.Combine(folder, "alt", "klasör")).FullName;
+        var file = Path.Combine(inner, "kur.exe");
+        File.WriteAllText(file, "x");
+        MarkOfTheWeb.Apply(folder, "https://a.example/t.torrent?k=1");
+        Assert.Equal("[ZoneTransfer]\r\nZoneId=3\r\nHostUrl=https://a.example/t.torrent\r\n", File.ReadAllText(file + ":Zone.Identifier"));
+    }
+
+    /// <summary>QA SA-03: COM5-9, LPT4-9 and the superscript forms were missing, and only the last extension was
+    /// dropped ("con.tar.gz" passed). Windows opens the device instead of a file for all of these.</summary>
+    [Theory]
+    [InlineData("con.tar.gz", "_con.tar.gz")]
+    [InlineData("nul.part.mp4", "_nul.part.mp4")]
+    [InlineData("COM5.txt", "_COM5.txt")]
+    [InlineData("com9", "_com9")]
+    [InlineData("LPT4.log", "_LPT4.log")]
+    [InlineData("lpt9.zip", "_lpt9.zip")]
+    [InlineData("COM\u00B9.txt", "_COM\u00B9.txt")]
+    [InlineData("LPT\u00B3", "_LPT\u00B3")]
+    [InlineData("CONIN$", "_CONIN$")]
+    [InlineData("conout$.txt", "_conout$.txt")]
+    [InlineData("aux .mp4", "_aux .mp4")]
+    // Not reserved: longer words, numbers outside 1-9.
+    [InlineData("console.mp4", "console.mp4")]
+    [InlineData("COM10.txt", "COM10.txt")]
+    [InlineData("COM0.txt", "COM0.txt")]
+    [InlineData("icon.png", "icon.png")]
+    [InlineData("auxiliary.pdf", "auxiliary.pdf")]
+    public void ReservedDeviceNames(string name, string expected) =>
+        Assert.Equal(expected, DownloadStore.SanitizedFileName(name));
+
     [Fact]
     public void Limit()
     {
@@ -204,12 +264,93 @@ public class FormatTests
         Assert.Equal(newer, AppUpdater.IsNewer(candidate, other));
     }
 
+    /// <summary>QA phase 7, KDDM-W-009: the release notes were shown as raw Markdown ("## Değişiklikler", "**…**",
+    /// "- "). As on macOS: install notes after "---" dropped, headings bold, list items "•", **bold** spans.</summary>
+    [Fact]
+    public void ReleaseNotesForDisplay()
+    {
+        var notes = "## Değişiklikler\n\n- **WhatsApp Web** düzeltildi.\n* İkinci madde\nDüz satır\n\n---\nKurulum: Setup.exe'yi çalıştırın.";
+        var lines = AppUpdater.DisplayNotes(notes);
+        string Show(IEnumerable<(string Text, bool Bold)> runs) => string.Concat(runs.Select(r => r.Bold ? "[" + r.Text + "]" : r.Text));
+        Assert.Equal(["[Değişiklikler]", "", "•  [WhatsApp Web] düzeltildi.", "•  İkinci madde", "Düz satır"], lines.Select(Show));
+        Assert.Empty(AppUpdater.DisplayNotes("  \n---\nyalnızca kurulum"));
+        Assert.Equal(["a ** b"], AppUpdater.DisplayNotes("a ** b").Select(Show));
+    }
+
+    /// <summary>QA phase 8, KDDM-W-013: a copy from another folder must find the running copy of the same data folder.</summary>
+    [WindowsFact]
+    public void InstanceLockNamesTheRunningCopy()
+    {
+        var folder = TestEnvironment.Scratch();
+        const string installed = @"C:\Programs\KD\KDDownloadManager.exe";
+        const string portable = @"C:\Users\me\Downloads\KD\KDDownloadManager.exe";
+        using (var first = InstanceLock.Acquire(folder, installed, out var none))
+        {
+            Assert.NotNull(first);
+            Assert.Null(none);
+            Assert.Null(InstanceLock.Acquire(folder, portable, out var holder));
+            Assert.Equal(installed, holder);
+        }
+        // Released (that copy quit): the next copy takes it and writes its own path.
+        using var second = InstanceLock.Acquire(folder, portable, out _);
+        Assert.NotNull(second);
+        Assert.Null(InstanceLock.Acquire(folder, installed, out var now));
+        Assert.Equal(portable, now);
+    }
+
+    /// <summary>QA phase 8, KDDM-S-015: plain <c>dotnet test</c> runs left their temp root behind.</summary>
+    [Fact]
+    public void StaleRootsOfFinishedRunsAreRemoved()
+    {
+        var parent = TestEnvironment.Scratch();
+        using var finished = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(OperatingSystem.IsWindows() ? "cmd.exe" : "/usr/bin/true")
+        { Arguments = OperatingSystem.IsWindows() ? "/c exit" : "", UseShellExecute = false })!;
+        finished.WaitForExit();
+        var names = new[]
+        {
+            TestEnvironment.RootPrefix + finished.Id,                 // removed
+            TestEnvironment.RootPrefix + Environment.ProcessId,       // this run: kept
+            TestEnvironment.RootPrefix + "abc",                       // not a number: kept
+            "SomethingElse-1",                                        // kept
+        };
+        foreach (var name in names) Directory.CreateDirectory(Path.Combine(parent, name, "scratch"));
+        TestEnvironment.SweepStale(parent);
+        Assert.Equal(names.Skip(1).Order(), Directory.EnumerateDirectories(parent).Select(Path.GetFileName).Order());
+    }
+
+    /// <summary>QA phase 7, KDDM-W-011: a failed update check showed .NET's English text ("No such host is known.",
+    /// "The request was canceled due to the configured HttpClient.Timeout…", "'<' is an invalid start of a value…").</summary>
+    [Fact]
+    public async Task UpdateErrorsAreReadable()
+    {
+        using var client = new HttpClient();
+        var refused = await Assert.ThrowsAnyAsync<HttpRequestException>(() => client.GetAsync("http://127.0.0.1:9/"));
+        Assert.Equal("Güncelleme sunucusuna bağlanılamadı; internet bağlantınızı kontrol edin", AppUpdater.Describe(refused));
+        var noHost = new HttpRequestException("No such host is known. (api.github.com:443)", new System.Net.Sockets.SocketException(11001));
+        Assert.Equal("Güncelleme sunucusuna bağlanılamadı; internet bağlantınızı kontrol edin", AppUpdater.Describe(noHost));
+        var timeout = new TaskCanceledException("The request was canceled due to the configured HttpClient.Timeout of 30 seconds elapsing.", new TimeoutException());
+        Assert.Equal("Güncelleme sunucusu yanıt vermedi; biraz sonra tekrar deneyin", AppUpdater.Describe(timeout));
+        var html = Assert.ThrowsAny<System.Text.Json.JsonException>(() => System.Text.Json.Nodes.JsonNode.Parse("<html>giriş</html>"));
+        Assert.Equal("Güncelleme bilgisi okunamadı", AppUpdater.Describe(html));
+        Assert.Equal("Diskte yer kalmadı", AppUpdater.Describe(new IOException("There is not enough space on the disk.", unchecked((int)0x80070070))));
+        Assert.Equal("başka bir şey", AppUpdater.Describe(new InvalidOperationException("başka bir şey")));
+    }
+
     [Fact]
     public void ErrorTexts()
     {
         Assert.Equal("Dosya sunucuda bulunamadı (404)", ErrorText.Aria2("3", "x", null));
         Assert.Contains("403", ErrorText.Aria2("22", "Response status is not successful. status=403", null));
         Assert.Equal("Diskte yer kalmadı", ErrorText.Aria2("9", null, null));
+        // QA phase 3: aria2's English messages do not reach the user; a certificate error is not retried.
+        foreach (var tls in new[] { "SSL/TLS handshake failure: Invalid certificate chain",
+                     "SSL/TLS handshake failure: Error: Sertifika zinciri güvenilmeyen bir yetkili tarafından verildi. (80090325)" })
+        {
+            Assert.Contains("sertifika", ErrorText.Aria2("1", tls, null));
+            Assert.True(ErrorText.IsCertificateError(tls));
+        }
+        Assert.False(ErrorText.IsCertificateError("No URI available."));
+        Assert.StartsWith("Sunucuyla bağlantı", ErrorText.Aria2("1", "No URI available.", null));
         Assert.StartsWith("Diskte yer kalmadı · ", ErrorText.Aria2("1", "not enough disk space", 2_048));
         Assert.Equal("bilinmeyen", ErrorText.Aria2("999", "bilinmeyen", null));
         Assert.Equal("Video gizli; yalnızca sahibi izleyebilir", ErrorText.YtDlp("ERROR: [youtube] x: Private video. Sign in", 1));
@@ -282,6 +423,40 @@ public class FormatTests
         Assert.Equal([100, 400, 400], RoutingEngine.Shares(900, [100, null, null]));
         Assert.Equal([100, 200, 600], RoutingEngine.Shares(900, [100, 200, null]));
         Assert.Empty(RoutingEngine.Shares(900, []));
+    }
+
+    /// <summary>QA phase 2: routing had 24% coverage; which link goes to which engine and how the overall limit is
+    /// shared.</summary>
+    [Fact]
+    public void RoutingAndSharing()
+    {
+        var files = new RecordingEngine();
+        var videos = new RecordingEngine();
+        var routing = new RoutingEngine(files, videos);
+        var zip = new DownloadItem("https://a.example/a.zip");
+        var iso = new DownloadItem("https://a.example/b.iso");
+        var clip = new DownloadItem("https://www.youtube.com/watch?v=abc");
+        foreach (var item in new[] { zip, iso, clip }) routing.Start(item);
+        Assert.Equal(["start:" + zip.Id, "start:" + iso.Id], files.Calls);
+        Assert.Equal(["start:" + clip.Id], videos.Calls);
+
+        // 900: 300 each; aria2 gets the sum of its two, the yt-dlp process its own share.
+        routing.SetGlobalSpeedLimit(900);
+        Assert.Equal("global:600", files.Calls[^1]);
+        Assert.Equal("global:300", videos.Calls[^1]);
+
+        // A paused download drops out; its budget goes to the others.
+        routing.Pause(iso);
+        Assert.Equal("pause:" + iso.Id, files.Calls[^1]);
+        routing.SetSpeedLimit(null, zip);
+        Assert.Equal("global:450", files.Calls[^1]);
+        Assert.Equal("global:450", videos.Calls[^1]);
+
+        routing.SetGlobalSpeedLimit(null);
+        Assert.Equal("global:", files.Calls[^1]);
+        Assert.Equal("global:", videos.Calls[^1]);
+        routing.Cancel(clip);
+        Assert.Equal("cancel:" + clip.Id, videos.Calls[^1]);
     }
 
     [Fact]
@@ -444,5 +619,43 @@ public class ParsingTests
         Assert.Equal(["https://a.example/ok.zip"], archive.Load().Select(i => i.Url));
         archive.Write("{bu json değil");
         Assert.Empty(archive.Load());
+    }
+
+    /// <summary>QA phase 5: a list cut off while writing (half), empty (0 bytes after a power cut) or full of garbage.
+    /// The app opens, the unreadable file is backed up and the first save does not remove the backup.</summary>
+    [Theory]
+    [InlineData("half")]
+    [InlineData("empty")]
+    [InlineData("garbage")]
+    public void DamagedListFile(string kind)
+    {
+        var folder = TestEnvironment.Scratch();
+        var archive = new DownloadArchive(Path.Combine(folder, "downloads.json"));
+        var whole = archive.Encode(Enumerable.Range(0, 20).Select(i => new DownloadItem($"https://a.example/{i}.zip") { Status = DownloadStatus.Completed }).ToList());
+        var content = kind switch
+        {
+            "half" => System.Text.Encoding.UTF8.GetBytes(whole)[..(whole.Length / 2)],
+            "empty" => [],
+            _ => Enumerable.Range(0, 4096).Select(i => (byte)(i * 131)).ToArray(),
+        };
+        File.WriteAllBytes(archive.Path, content);
+        var store = new DownloadStore(new RecordingEngine(), archive);
+        Assert.Empty(store.Items);
+        var backups = Directory.GetFiles(folder, "*bozuk-*");
+        Assert.Single(backups);
+        store.Add([new DownloadRequest("https://a.example/yeni.zip")]);
+        store.Save();
+        Assert.Equal(["https://a.example/yeni.zip"], archive.Load().Select(i => i.Url));
+        Assert.Equal(content, File.ReadAllBytes(backups[0]));
+    }
+
+    /// <summary>QA phase 4 (DLL search order): helper tools never start in the app's current folder, which can be the
+    /// Downloads folder when the app is opened from a .torrent file.</summary>
+    [Fact]
+    public void ToolsStartOutsideCurrentFolder()
+    {
+        var info = Tools.StartInfo("aria2c", ["--version"]);
+        Assert.Equal(AppContext.BaseDirectory, info.WorkingDirectory);
+        Assert.False(info.UseShellExecute);
     }
 }

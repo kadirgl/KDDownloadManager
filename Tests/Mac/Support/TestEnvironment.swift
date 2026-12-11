@@ -6,13 +6,36 @@ import Testing
 /// geçici bir klasöre yönlendirilir. Ortam değişkenleri uygulama kodu ilk okumadan önce ayarlanmalı;
 /// bu yüzden her test `TestEnvironment.prepare()` ile başlar (yalnızca ilk çağrı iş yapar).
 enum TestEnvironment {
-    /// Bu test çalıştırmasının kök klasörü; `scripts/test.sh` bitince siler.
+    /// Bu test çalıştırmasının kök klasörü. `scripts/test.sh` kendi klasörünü (KD_TEST_ROOT) bitince siler;
+    /// doğrudan `swift test` ile çalışınca geçici klasördeki kök süreç biterken siliniyor.
     static let root: URL = {
-        let base = ProcessInfo.processInfo.environment["KD_TEST_ROOT"].map { URL(fileURLWithPath: $0) }
-            ?? FileManager.default.temporaryDirectory.appendingPathComponent("KDDownloadManagerTests-\(getpid())")
+        // Boş değer verilmemiş sayılır: URL(fileURLWithPath: "") çalışma klasörü olur, testler deponun köküne yazardı.
+        if let given = ProcessInfo.processInfo.environment["KD_TEST_ROOT"].flatMap({ $0.isEmpty ? nil : URL(fileURLWithPath: $0) }) {
+            try? FileManager.default.createDirectory(at: given, withIntermediateDirectories: true)
+            return given
+        }
+        // Önceden silinmeden kalanlar (çöken ya da yarıda kesilen çalıştırmalar) temizlenir. QA Faz 8: 1 günde
+        // 60 klasör, 5,3 GB birikmişti (KDDM-S-015).
+        sweepStale(in: FileManager.default.temporaryDirectory)
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("\(rootPrefix)\(getpid())")
         try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        atexit { try? FileManager.default.removeItem(at: TestEnvironment.root) }
         return base
     }()
+
+    static let rootPrefix = "KDDownloadManagerTests-"
+
+    /// `parent` içindeki, süreci artık çalışmayan test köklerini siler.
+    static func sweepStale(in parent: URL) {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: parent.path)) ?? []
+        for name in names where name.hasPrefix(rootPrefix) {
+            guard let pid = Int32(name.dropFirst(rootPrefix.count)), pid != getpid() else { continue }
+            // ESRCH: böyle bir süreç yok. (EPERM: başka kullanıcının süreci, yaşıyor.)
+            if kill(pid, 0) != 0 && errno == ESRCH {
+                try? FileManager.default.removeItem(at: parent.appendingPathComponent(name))
+            }
+        }
+    }
 
     /// Köprü testlerinin portu; kurulu uygulamanın 47615'iyle çakışmaz.
     static let bridgePort: UInt16 = 47_690
@@ -31,6 +54,24 @@ enum TestEnvironment {
     }()
 
     static func prepare() { _ = once }
+
+    /// Test videosu üretmek için H.264 kodlayıcı. Uygulamaya gömülen ffmpeg (scripts/build-tools.sh) videoyu yeniden
+    /// kodlamadığı için libx264 içermiyor; o zaman macOS'in kendi kodlayıcısı (VideoToolbox) kullanılır.
+    /// KD_TEST_H264=h264_videotoolbox ile Homebrew ffmpeg'inde de VideoToolbox yolu denenebilir.
+    static let h264Encoder: String = {
+        if let forced = ProcessInfo.processInfo.environment["KD_TEST_H264"], !forced.isEmpty { return forced }
+        guard let ffmpeg = Executables.find("ffmpeg") else { return "libx264" }
+        let process = Process()
+        let pipe = Pipe()
+        process.executableURL = ffmpeg
+        process.arguments = ["-hide_banner", "-encoders"]
+        process.standardOutput = pipe
+        process.standardError = FileHandle.nullDevice
+        guard (try? process.run()) != nil else { return "libx264" }
+        let output = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        process.waitUntilExit()
+        return output.contains(" libx264 ") ? "libx264" : "h264_videotoolbox"
+    }()
 
     /// Her teste ayrı, boş bir klasör.
     static func scratch(_ name: String = #function) -> URL {

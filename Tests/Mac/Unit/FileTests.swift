@@ -156,6 +156,31 @@ struct ArchiveTests {
         #expect(backups.count == 1)
     }
 
+    /// QA Faz 5: yazma ortasında kesilmiş (yarım), boş (elektrik kesintisinden sonra 0 bayt) ya da çöp dolu liste.
+    /// Uygulama açılır, okunamayan dosyanın yedeği alınır ve ilk kayıt yedeği silmez.
+    @Test("Yarım, boş ve çöp liste dosyası: açılır, yedek kalır", arguments: ["yarım", "boş", "çöp"])
+    func damagedListFile(kind: String) throws {
+        let archive = archive()
+        let items = (0..<20).map { DownloadItem(url: "https://a.example/\($0).zip", status: .completed) }
+        let whole = archive.encode(items)
+        let content = switch kind {
+        case "yarım": whole.prefix(whole.count / 2)
+        case "boş": Data()
+        default: Data((0..<4096).map { UInt8(truncatingIfNeeded: $0 &* 131) })
+        }
+        archive.write(Data(content))
+        let store = DownloadStore(engine: RecordingEngine(), archive: archive)
+        #expect(store.items.isEmpty)
+        let folder = archive.url.deletingLastPathComponent()
+        let backups = try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { $0.contains("bozuk-") }
+        #expect(backups.count == 1)
+        store.add([DownloadRequest(url: "https://a.example/yeni.zip")])
+        store.save()
+        #expect(archive.load().map(\.url) == ["https://a.example/yeni.zip"])
+        let backup = try Data(contentsOf: folder.appendingPathComponent(try #require(backups.first)))
+        #expect(backup == Data(content), "yedek okunamayan dosyanın aynısı olmalı")
+    }
+
     @Test("Dosya yoksa ya da tamamen bozuksa boş liste")
     func missingOrBroken() {
         let archive = archive()

@@ -32,7 +32,7 @@ extension YtDlpProcessSuites {
             process.executableURL = ffmpeg
             process.currentDirectoryURL = folder
             process.arguments = ["-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=320x180:rate=25",
-                                 "-f", "lavfi", "-i", "sine=frequency=440", "-t", "6", "-c:v", "libx264", "-g", "25", "-c:a", "aac",
+                                 "-f", "lavfi", "-i", "sine=frequency=440", "-t", "6", "-c:v", TestEnvironment.h264Encoder, "-g", "25", "-c:a", "aac",
                                  "-f", "hls", "-hls_time", "2", "-hls_playlist_type", "vod", "-hls_key_info_file", "keyinfo.txt",
                                  "-hls_segment_filename", "part_%d.ts", "index.m3u8"]
             try process.run()
@@ -174,7 +174,7 @@ extension YtDlpProcessSuites {
         ) throws {
             let folder = TestEnvironment.scratch()
             let ffmpeg = try #require(Executables.find("ffmpeg"))
-            for (input, codec, prefix) in [("testsrc=size=320x180:rate=25", ["-c:v", "libx264", "-g", "25", "-an"], "v"),
+            for (input, codec, prefix) in [("testsrc=size=320x180:rate=25", ["-c:v", TestEnvironment.h264Encoder, "-g", "25", "-an"], "v"),
                                            ("sine=frequency=440", ["-c:a", "aac"], "a")] {
                 let process = Process()
                 process.executableURL = ffmpeg

@@ -168,7 +168,8 @@ public static class Ui
     }
 
     /// <summary>Round icon button with a tooltip (glass button on macOS).</summary>
-    public static Button IconButton(string glyph, string tip, Action action, double size = 34, Brush? tint = null)
+    /// <param name="id">UI Automation kimliği (dile bağlı olmayan; UI testleri bununla bulur, Tests/WindowsUI).</param>
+    public static Button IconButton(string glyph, string tip, Action action, double size = 34, Brush? tint = null, string? id = null)
     {
         var button = new Button
         {
@@ -181,6 +182,7 @@ public static class Ui
         Paint(button, Look.Plain);
         ToolTipService.SetToolTip(button, tip);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, tip);
+        if (id != null) Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(button, id);
         button.Click += (_, _) => action();
         return button;
     }

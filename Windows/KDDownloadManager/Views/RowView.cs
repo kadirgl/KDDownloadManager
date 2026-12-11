@@ -17,7 +17,7 @@ namespace KDDownloadManager.Views;
 public sealed class RowView : UserControl
 {
     readonly DownloadStore store;
-    public DownloadItem Item { get; }
+    public DownloadItem Item { get; private set; }
 
     readonly Border card = new();
     readonly Border tile = new();
@@ -25,6 +25,13 @@ public sealed class RowView : UserControl
     readonly TextBlock percent = Ui.Text("", 13, FontWeights.Medium, Theme.SecondaryText);
     readonly Bar bar = new();
     readonly StackPanel status = new() { Orientation = Orientation.Horizontal, Spacing = 8 };
+    /// <summary>
+    /// The status line: the parts above, and the error of a failed download in the column that takes the rest of the
+    /// width, so a long error ends in "…" (full text in the tooltip) as on macOS. In the horizontal stack it had
+    /// unlimited width and was cut off at the card's edge (QA phase 7, KDDM-W-010).
+    /// </summary>
+    readonly Grid statusLine = new() { ColumnSpacing = 8 };
+    readonly TextBlock failedText = Ui.Text("", 12, brush: Theme.Brush(Theme.Error));
     readonly StackPanel actions = new() { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
     bool hovering;
     bool selected;
@@ -48,10 +55,15 @@ public sealed class RowView : UserControl
         top.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         name.TextTrimming = TextTrimming.CharacterEllipsis;
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(percent, "RowPercent");
         top.Children.Add(name);
         Grid.SetColumn(percent, 1);
         top.Children.Add(percent);
-        var middle = Ui.Column(6, top, bar, status);
+        statusLine.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        statusLine.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        statusLine.Children.Add(status);
+        statusLine.Children.Add(failedText);
+        var middle = Ui.Column(6, top, bar, statusLine);
         middle.VerticalAlignment = VerticalAlignment.Center;
         Grid.SetColumn(middle, 1);
         grid.Children.Add(middle);
@@ -63,23 +75,48 @@ public sealed class RowView : UserControl
         PointerExited += (_, _) => { hovering = false; RefreshActions(); };
         Tapped += (_, _) =>
         {
-            store.Selection = item.Id;
+            store.Selection = Item.Id;
             Ui.FocusList(this);
         };
-        DoubleTapped += (_, _) => { if (item.IsCompleted && !Shell.Open(item.Destination)) Shell.Beep(); };
+        DoubleTapped += (_, _) => { if (Item.IsCompleted && !Shell.Open(Item.Destination)) Shell.Beep(); };
         // XAML's own context menu (right click, Shift+F10, press and hold); filled when it opens.
         var menu = new MenuFlyout();
         menu.Opening += (_, _) =>
         {
-            store.Selection = item.Id;
+            store.Selection = Item.Id;
             FillContextMenu(menu);
         };
         TrackMenu(menu);
         ContextFlyout = menu;
         DragStarting += OnDragStarting;
-        Loaded += (_, _) => item.PropertyChanged += OnItemChanged;
-        Unloaded += (_, _) => item.PropertyChanged -= OnItemChanged;
         Refresh();
+    }
+
+    bool attached;
+
+    /// <summary>
+    /// The list shows this row for <paramref name="item"/>: it follows that download. Rows are reused for other
+    /// downloads as the list scrolls or changes (QA phase 6, KDDM-W-007): rows the list dropped were never freed, and
+    /// with Loaded/Unloaded the download also kept them subscribed and updating; CPU and memory grew with every finished
+    /// download while the panel was open.
+    /// </summary>
+    public void Show(DownloadItem item)
+    {
+        if (attached && item == Item) return;
+        Hide();
+        Item = item;
+        hovering = false;
+        attached = true;
+        Item.PropertyChanged += OnItemChanged;
+        Refresh();
+    }
+
+    /// <summary>The list no longer shows this row: it stops following its download until it is shown again.</summary>
+    public void Hide()
+    {
+        if (!attached) return;
+        attached = false;
+        Item.PropertyChanged -= OnItemChanged;
     }
 
     public bool Selected
@@ -141,6 +178,9 @@ public sealed class RowView : UserControl
             _ => Theme.AccentBrush(),
         };
         status.Children.Clear();
+        var failed = Item.Status.Kind == StatusKind.Failed;
+        failedText.Visibility = failed ? Visibility.Visible : Visibility.Collapsed;
+        Grid.SetColumn(status, failed ? 1 : 0);
         void Add(string text, bool strong = false, Microsoft.UI.Xaml.Media.Brush? brush = null)
         {
             var block = Ui.Text(text, 12, strong ? FontWeights.SemiBold : FontWeights.Normal, brush ?? (strong ? Theme.PrimaryText : Theme.SecondaryText));
@@ -177,9 +217,8 @@ public sealed class RowView : UserControl
                 break;
             case StatusKind.Failed:
                 var message = Item.Status.Message ?? "";
-                var error = Ui.Text(message, 12, brush: Theme.Brush(Theme.Error));
-                ToolTipService.SetToolTip(error, message);
-                status.Children.Add(error);
+                failedText.Text = message;
+                ToolTipService.SetToolTip(failedText, message);
                 break;
         }
         if (Item.SpeedLimit is { } limit && !completed)
@@ -231,14 +270,14 @@ public sealed class RowView : UserControl
             }, tint: Item.SpeedLimit == null ? null : Theme.AccentBrush());
             actions.Children.Add(limit);
         }
-        if (showSecondary) actions.Children.Add(Ui.IconButton("", L.T("İndirmeyi sil"), () => store.Delete(Item)));
+        if (showSecondary) actions.Children.Add(Ui.IconButton("", L.T("İndirmeyi sil"), () => store.Delete(Item), id: "RowDelete"));
         var (glyph, help) = Item.Status.Kind switch
         {
             StatusKind.Paused => ("", L.T("Devam et")),
             StatusKind.Failed => ("", L.T("Tekrar dene")),
             _ => ("", L.T("Duraklat")),
         };
-        actions.Children.Add(Ui.IconButton(glyph, help, () => store.TogglePause(Item)));
+        actions.Children.Add(Ui.IconButton(glyph, help, () => store.TogglePause(Item), id: "RowToggle"));
     }
 
     void FillContextMenu(MenuFlyout menu)

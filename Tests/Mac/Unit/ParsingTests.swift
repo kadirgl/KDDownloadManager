@@ -132,7 +132,26 @@ struct ErrorTextTests {
         #expect(ErrorText.aria2(code: "1", message: "No space left on device", remaining: 2_048)
                 .hasPrefix("Diskte yer kalmadı · "))
         #expect(ErrorText.aria2(code: "999", message: "bilinmeyen", remaining: nil) == "bilinmeyen")
+        // QA Faz 3: aria2'nin İngilizce mesajları kullanıcıya gitmez; sertifika hatası yeniden denenmez.
+        for tls in ["SSL/TLS handshake failure: Invalid certificate chain",
+                    "SSL/TLS handshake failure: Error: Sertifika zinciri güvenilmeyen bir yetkili tarafından verildi. (80090325)"] {
+            #expect(ErrorText.aria2(code: "1", message: tls, remaining: nil).contains("sertifika"))
+            #expect(ErrorText.isCertificateError(tls))
+        }
+        #expect(!ErrorText.isCertificateError("No URI available."))
+        #expect(ErrorText.aria2(code: "1", message: "No URI available.", remaining: nil).hasPrefix("Sunucuyla bağlantı"))
         #expect(ErrorText.aria2(code: nil, message: nil, remaining: nil) == "İndirme başarısız")
+    }
+
+    /// QA Faz 7, KDDM-S-013: kurallar sistemin diline göre eşleşiyordu; Türkçe dilde "I" küçülünce "ı" olduğundan
+    /// büyük harfli bir hata kurala uymuyordu. Eşleşme artık dilden bağımsız.
+    @Test("Hata kuralları sistemin diline bakmadan büyük/küçük harf duyarsız")
+    func errorRulesIgnoreLocale() {
+        // Sorunun kendisi: Türkçe kurallarla "PRIVATE VIDEO" "Private video"yu içermiyor.
+        #expect("PRIVATE VIDEO".range(of: "Private video", options: .caseInsensitive, locale: Locale(identifier: "tr_TR")) == nil)
+        #expect(ErrorText.has("ERROR: [youtube] x: PRIVATE VIDEO", "Private video"))
+        #expect(ErrorText.has("NO SPACE LEFT ON DEVICE", "No space left"))
+        #expect(ErrorText.ytDlp("ERROR: [youtube] x: PRIVATE VIDEO. SIGN IN", exitCode: 1) == "Video gizli; yalnızca sahibi izleyebilir")
     }
 
     @Test("yt-dlp hataları", arguments: [
@@ -220,6 +239,39 @@ struct RoutingShareTests {
         #expect(RoutingEngine.shares(of: 900, caps: [100, 200, nil]) == [100, 200, 600])
         #expect(RoutingEngine.shares(of: 900, caps: [1_000, 1_000]) == [450, 450])
         #expect(RoutingEngine.shares(of: 900, caps: []) == [])
+    }
+
+    /// QA Faz 2: yönlendirme motorunun kapsamı %21'di; hangi linkin hangi motora gittiği ve genel sınırın paylaşımı.
+    @Test("Video yt-dlp'ye, diğerleri aria2'ye; genel sınır inenler arasında paylaşılır")
+    func routingAndSharing() {
+        let files = RecordingEngine()
+        let videos = RecordingEngine()
+        let routing = RoutingEngine(files: files, videos: videos)
+        let zip = DownloadItem(url: "https://a.example/a.zip")
+        let iso = DownloadItem(url: "https://a.example/b.iso")
+        let clip = DownloadItem(url: "https://www.youtube.com/watch?v=abc")
+        [zip, iso, clip].forEach(routing.start)
+        #expect(files.calls == [.start(zip.id), .start(iso.id)])
+        #expect(videos.calls == [.start(clip.id)])
+
+        // 900: her inene 300; aria2 kendi ikisinin toplamını, yt-dlp süreci kendi payını alır.
+        routing.setGlobalSpeedLimit(900)
+        #expect(files.calls.last == .globalLimit(600))
+        #expect(videos.calls.last == .globalLimit(300))
+
+        // Duraklatılan pay dışında kalır, kalan bütçe diğerlerine.
+        routing.pause(iso)
+        #expect(files.calls.last == .pause(iso.id))
+        routing.setSpeedLimit(nil, for: zip)
+        #expect(files.calls.last == .globalLimit(450))
+        #expect(videos.calls.last == .globalLimit(450))
+
+        // Sınır kalkınca iki motor da sınırsız.
+        routing.setGlobalSpeedLimit(nil)
+        #expect(files.calls.last == .globalLimit(nil))
+        #expect(videos.calls.last == .globalLimit(nil))
+        routing.cancel(clip)
+        #expect(videos.calls.last == .cancel(clip.id))
     }
 
     @Test("Toplam bütçe aşılmaz", arguments: [[nil, 50, 5_000, nil] as [Int64?], [1, 1, 1], [nil]])

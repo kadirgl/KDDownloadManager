@@ -2778,12 +2778,32 @@
         }
       }
     },
+    "Sunucunun güvenlik sertifikası geçersiz ya da güvenilmiyor; indirme güvenli değil": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server's security certificate is invalid or untrusted; the download is not secure"
+          }
+        }
+      }
+    },
     "Sunucuya bağlanılamadı.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Couldn't connect to the server."
+          }
+        }
+      }
+    },
+    "Sunucuyla bağlantı tekrar tekrar koptu; biraz sonra yeniden deneyin": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The connection to the server kept dropping; try again later"
           }
         }
       }
@@ -3908,6 +3928,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Download (⌘↩)"
+          }
+        }
+      }
+    },
+    "İndirilen dosya bulunamadı; indirme sürerken silinmiş ya da taşınmış olabilir": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The downloaded file is missing; it may have been deleted or moved during the download"
           }
         }
       }

@@ -135,7 +135,9 @@ public sealed class DownloadArchive(string path)
         AudioTrack = item.AudioTrack,
     }).ToList(), Options);
 
-    public void Write(string json)
+    /// <summary>False when the list could not be written (disk full, no permission, read-only file, another process's
+    /// lock); the list must then not count as saved.</summary>
+    public bool Write(string json)
     {
         try
         {
@@ -143,7 +145,11 @@ public sealed class DownloadArchive(string path)
             var temp = Path + ".tmp";
             File.WriteAllText(temp, json);
             File.Move(temp, Path, true);
+            return true;
         }
-        catch (IOException) { }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            return false;
+        }
     }
 }

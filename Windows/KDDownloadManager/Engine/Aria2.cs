@@ -83,10 +83,15 @@ public sealed class Aria2Daemon
         [
             "--enable-rpc", "--rpc-listen-all=false", $"--rpc-listen-port={port}", $"--rpc-secret={secret}",
             $"--stop-with-process={Environment.ProcessId}",
-            "--continue=true",
+            // No "--continue=true": it took a same-name file without a control file (.aria2) for a partial
+            // download and overwrote the user's old file. Resuming works through the .aria2 file anyway; for a
+            // same-name file aria2 saves the new one as "name.1.ext".
             "--max-connection-per-server=8", "--split=8", "--min-split-size=1M",
             // Pre-allocating on NTFS is quick with falloc-less "prealloc"; none keeps it simple and sparse.
             "--file-allocation=none",
+            // A quoted raw UTF-8 name in Content-Disposition ("Yıllık Rapor.pdf") was read as latin-1 and saved as
+            // "YÄ±llÄ±k Rapor.pdf"; read it as UTF-8, like browsers.
+            "--content-disposition-default-utf8=true",
             "--retry-wait=3", "--max-tries=8",
             $"--max-concurrent-downloads={maxConcurrent}",
             $"--max-overall-download-limit={globalLimit ?? 0}",

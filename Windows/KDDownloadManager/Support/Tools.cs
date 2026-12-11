@@ -50,6 +50,9 @@ public static class Tools
         var info = new ProcessStartInfo(file)
         {
             UseShellExecute = false,
+            // Not the app's current folder: opened from a .torrent or a magnet link that can be the Downloads folder,
+            // and a DLL a tool loads by name without a path would be looked for there after the system folders.
+            WorkingDirectory = AppContext.BaseDirectory,
             CreateNoWindow = true,
             RedirectStandardOutput = redirect,
             RedirectStandardError = redirect,

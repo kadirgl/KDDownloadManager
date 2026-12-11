@@ -1,3 +1,4 @@
+import CoreServices
 import Foundation
 import Testing
 @testable import KDDownloadManager
@@ -31,6 +32,38 @@ struct FileNameTests {
         // Çok uzun "uzantı" uzantı sayılmaz.
         let odd = String(repeating: "a", count: 190) + "." + String(repeating: "b", count: 30)
         #expect(DownloadStore.limitedFileName(odd).utf8.count <= 200)
+    }
+
+    /// QA Faz 2: uç durumlar. "." ve ".." klasörün kendisini/üstünü gösterir; sağdan sola yazım işareti (U+202E)
+    /// "fatura\u{202E}fdp.exe"yi "faturaexe.pdf" gibi gösterip uzantıyı gizler; sıfır genişlikli karakterler görünmez.
+    @Test("Uç durumlar: nokta adlar, yön işaretleri, Türkçe ve emoji korunur")
+    func sanitizeEdgeCases() {
+        for name in [".", "..", " . ", "...."] {
+            #expect(DownloadStore.sanitizedFileName(name).isEmpty, "\(name)")
+        }
+        for mark in ["\u{202E}", "\u{202D}", "\u{2066}", "\u{200B}", "\u{200F}", "\u{FEFF}"] {
+            let cleaned = DownloadStore.sanitizedFileName("fatura\(mark)fdp.exe")
+            #expect(!cleaned.unicodeScalars.contains { $0 == mark.unicodeScalars.first! }, "\(cleaned.debugDescription)")
+        }
+        #expect(DownloadStore.sanitizedFileName("Çığ Öğüş İı.mp4") == "Çığ Öğüş İı.mp4")
+        #expect(DownloadStore.sanitizedFileName("Film 🎬 (2024).mkv") == "Film 🎬 (2024).mkv")
+    }
+
+    @Test("Karantina işareti: adres soru kısmı ve kullanıcı bilgisi olmadan; dosya ve klasör içi işaretlenir")
+    func quarantine() throws {
+        #expect(Quarantine.cleanedOrigin("https://ali:gizli@cdn.example/a/b.dmg?token=xyz#x")?.absoluteString
+                == "https://cdn.example/a/b.dmg")
+        #expect(Quarantine.cleanedOrigin("magnet:?xt=urn:btih:abc") == nil)
+        let folder = TestEnvironment.scratch()
+        let inner = folder.appendingPathComponent("alt/klasör")
+        try FileManager.default.createDirectory(at: inner, withIntermediateDirectories: true)
+        let file = inner.appendingPathComponent("kur.pkg")
+        try Data("x".utf8).write(to: file)
+        Quarantine.mark(folder, origin: "https://a.example/t.torrent?k=1")
+        for url in [folder, file] {
+            let properties = try url.resourceValues(forKeys: [.quarantinePropertiesKey]).quarantineProperties
+            #expect(properties?[kLSQuarantineAgentNameKey as String] as? String == "KD Download Manager")
+        }
     }
 
     @Test("Metinden linkler: her satır bir link, link olmayanlar atlanır")

@@ -321,6 +321,7 @@ final class DownloadStore {
                     continue
                 }
                 addMissingExtension(to: item)
+                if let destination = item.destination { Quarantine.mark(destination, origin: item.url) }
                 if item.completedAt == nil { item.completedAt = Date() }
                 finished = true
                 Notifier.shared.downloadFinished(item)
@@ -439,12 +440,24 @@ final class DownloadStore {
         save()
     }
 
+    /// Tamamlananlar araması: büyük/küçük harf ve aksan duyarsız (localizedStandardContains gibi), ayrıca I, İ, ı ve i
+    /// aynı harf sayılıyor. Yalnızca sistemin diline göre karşılaştırınca Türkçe sistemde "install" "INSTALL.TXT"yi
+    /// (I ↔ ı), İngilizcede "istanbul" "İstanbul.pdf"yi bulmuyordu (QA Faz 7, KDDM-S-013).
+    nonisolated static func matchesSearch(_ text: String, _ query: String, locale: Locale = .current) -> Bool {
+        foldI(text).range(of: foldI(query), options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: locale) != nil
+    }
+
+    /// Birleşik biçim (Mac dosya adlarında "İ", I + birleşen nokta olabilir), sonra her tür i → "i".
+    private nonisolated static func foldI(_ text: String) -> String {
+        String(text.precomposedStringWithCanonicalMapping.map { $0 == "I" || $0 == "İ" || $0 == "ı" ? "i" : $0 })
+    }
+
     var visibleItems: [DownloadItem] {
         let filtered = items.filter { tab.includes($0.status) && (category == .all || $0.category == category) }
         guard tab == .completed else { return filtered }
         let query = searchText.trimmingCharacters(in: .whitespaces)
         let found = query.isEmpty ? filtered : filtered.filter {
-            $0.fileName.localizedStandardContains(query) || (URL(string: $0.url)?.host() ?? "").localizedStandardContains(query)
+            Self.matchesSearch($0.fileName, query) || Self.matchesSearch(URL(string: $0.url)?.host() ?? "", query)
         }
         switch completedSort {
         // Liste en yeni eklenen başta tutuluyor; bitiş anı bilinmeyenler o sırada kalır.
@@ -529,12 +542,14 @@ final class DownloadStore {
             // Kullanıcı Chrome'un "Farklı kaydet" penceresinde yer seçtiyse dosya tam oraya iner.
             let chosen = request.savePath.flatMap(Self.browserSaveLocation)
             let saveAs = chosen?.name ?? request.saveAs.map(Self.sanitizedFileName).flatMap { $0.isEmpty ? nil : $0 }
-            let name = saveAs ?? request.filename.flatMap { $0.isEmpty ? nil : $0 }
+            // Eklentinin ya da sunucunun verdiği ad görünen ad olarak da temizlenir: ".." gibi bir ad klasörle
+            // birleşince üst klasörü gösteriyordu, çakışmada seçilen "(1)" adı da temizlenmemiş addan türüyordu.
+            let name = saveAs ?? request.filename.map(Self.sanitizedFileName).flatMap { $0.isEmpty ? nil : $0 }
             let item = DownloadItem(url: request.url.trimmingCharacters(in: .whitespacesAndNewlines), fileName: name,
                                     folder: chosen?.folder ?? SettingsKey.downloadFolderURL, forceVideo: request.video == true)
             // Tarayıcının (ya da sunucunun) verdiği ad aria2'ye de verilir; yoksa aria2 adı adresten çıkarıyor
             // ve "/?file=x.dmg" gibi adreslerde dosyaya "index.html" diyordu.
-            item.preferredName = saveAs ?? (item.source == .direct ? name.map(Self.sanitizedFileName).flatMap { $0.isEmpty ? nil : $0 } : nil)
+            item.preferredName = saveAs ?? (item.source == .direct ? name : nil)
             if item.preferredName == nil, item.source == .video,
                let stream = DownloadSource.streamName(for: item.url).map(Self.sanitizedFileName), !stream.isEmpty {
                 // Adı verilmeden eklenen akış listesi ("…/film-adi/master.txt"): yt-dlp başlık olarak "master"
@@ -638,6 +653,19 @@ final class DownloadStore {
 
     /// Klasörde ve listede olmayan bir ad: "Rapor.pdf" → "Rapor (1).pdf". `keepExtension` false ise
     /// (video, yt-dlp uzantıyı kendisi ekliyor) uzantısız döner.
+    /// Yarım dosya temizliğinin sileceği yol gerçekten klasörün içindeki bir dosya mı? removeItem klasörü içeriğiyle
+    /// birlikte siler; ad ".." olsaydı indirme klasörünün üstü (ev klasörü) silinebilirdi.
+    /// Yollar sembolik bağlantıları çözülerek karşılaştırılır: URL eşitliği sondaki "/"a, standardizedFileURL de
+    /// yolun var olup olmamasına göre değişiyor ("/private/tmp" ↔ "/tmp"; bağlantı olan İndirilenler klasörü).
+    nonisolated static func isPlainFile(_ file: URL, in folder: URL) -> Bool {
+        var isFolder: ObjCBool = false
+        let exists = FileManager.default.fileExists(atPath: file.path, isDirectory: &isFolder)
+        let name = file.lastPathComponent
+        return !["", ".", ".."].contains(name)
+            && file.deletingLastPathComponent().resolvingSymlinksInPath().path == folder.resolvingSymlinksInPath().path
+            && !(exists && isFolder.boolValue)
+    }
+
     func freshName(for name: String, in folder: URL, keepExtension: Bool = true) -> String {
         let ext = (name as NSString).pathExtension
         let base = ext.isEmpty ? name : (name as NSString).deletingPathExtension
@@ -654,6 +682,9 @@ final class DownloadStore {
     }
 
     func togglePause(_ item: DownloadItem) {
+        // Listeden kaldırılmış (iptal edilmiş ya da silinip geri alma süresinde bekleyen) indirmenin eski satırından
+        // gelen tıklama onu motorda yeniden başlatmasın; dosya listede görünmeden inmeye devam ediyordu.
+        guard items.contains(where: { $0.id == item.id }) else { return }
         switch item.status {
         case .downloading, .queued, .processing: engine.pause(item)
         case .paused, .failed: engine.resume(item)
@@ -716,7 +747,7 @@ final class DownloadStore {
         if terminating, item.source == .direct {
             let file = item.folder.appendingPathComponent(item.fileName)
             let control = file.appendingPathExtension("aria2")
-            if FileManager.default.fileExists(atPath: control.path) {
+            if FileManager.default.fileExists(atPath: control.path), Self.isPlainFile(file, in: item.folder) {
                 try? FileManager.default.removeItem(at: file)
                 try? FileManager.default.removeItem(at: control)
             }
@@ -783,8 +814,8 @@ final class DownloadStore {
         guard let archive else { return }
         let data = archive.encode(items)
         guard data != lastSaved else { return }
-        archive.write(data)
-        lastSaved = data
+        // Yazılamadıysa kaydedilmiş sayılmaz; otomatik kayıt bir sonraki turda yeniden dener.
+        if archive.write(data) { lastSaved = data }
     }
 
     private func startAutosave() {

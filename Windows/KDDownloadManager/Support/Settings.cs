@@ -163,6 +163,15 @@ public static class AppFolders
     public static string Torrents => Created(Path.Combine(Support, "Torrents"));
     public static string Caches => Created(Path.Combine(Support, "Cache"));
 
+    /// <summary>A debug copy pointed at its own folders (tests, QA measurements). It leaves the installed app's Start
+    /// menu shortcut and sign-in start alone: it would otherwise point them at itself (macOS test copies touch neither).</summary>
+    public static bool IsTestCopy =>
+#if DEBUG
+        Environment.GetEnvironmentVariable("KD_SUPPORT_DIR") is { Length: > 0 };
+#else
+        false;
+#endif
+
     /// <summary>Folder of the running app (KDDownloadManager.exe).</summary>
     public static string AppDir => AppContext.BaseDirectory;
 

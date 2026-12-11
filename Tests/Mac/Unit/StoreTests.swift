@@ -139,6 +139,103 @@ struct StoreTests {
         #expect(engine.calls.count == before)
     }
 
+    /// QA Faz 4: eklentiden ya da sunucudan gelen ad indirme klasörünün dışını gösteremez; aynı ad ikinci kez
+    /// gelince seçilen "(1)" adı da temizlenmiş addan türemeli.
+    @Test("Yol aşımı: '../' ve '..\\' içeren adlar klasör dışına çıkamaz", arguments: [
+        "../../kacak.txt", "..\\..\\AppData\\kacak.txt", "/etc/kacak.txt", "alt/../../kacak.txt", "..", "~/.zshrc",
+    ])
+    func traversalNames(name: String) {
+        for index in 1...2 {
+            store.add([DownloadRequest(url: "https://a.example/\(index)-\(UUID().uuidString)", filename: name)])
+            let item = store.items[0]
+            for candidate in [item.preferredName, item.fileName].compactMap({ $0 }) {
+                let resolved = item.folder.appendingPathComponent(candidate).deletingLastPathComponent().resolvingSymlinksInPath()
+                #expect(resolved.path == item.folder.resolvingSymlinksInPath().path, "\(candidate)")
+                #expect(!candidate.contains("/") && !candidate.hasPrefix("."), "\(candidate)")
+            }
+        }
+    }
+
+    /// Adresten çıkarılan ad (magnet'in dn'i, yüzde kodlu "/") da klasör dışını gösteremez: ad yalnızca satırda kalmıyor,
+    /// "Dosyasıyla sil" ve tamamlanma denetimleri dosya yolunu buradan kuruyor.
+    @Test("Yol aşımı: adresten çıkan ad", arguments: [
+        "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=..%2F..%2F.zshrc",
+        "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=..",
+        "https://a.example/indir/..%2F..%2F.zshrc",
+        "https://a.example/indir/%2E%2E",
+    ])
+    func traversalFromAddress(url: String) {
+        let item = DownloadItem(url: url, folder: TestEnvironment.scratch())
+        let resolved = item.folder.appendingPathComponent(item.fileName).deletingLastPathComponent().resolvingSymlinksInPath()
+        #expect(resolved.path == item.folder.resolvingSymlinksInPath().path, "\(item.fileName)")
+        #expect(!item.fileName.contains("/") && !item.fileName.hasPrefix(".") && !item.fileName.isEmpty, "\(item.fileName)")
+    }
+
+    /// QA Faz 5: iki kopya aynı listeyi yükleyip birbirinin kaydını siliyordu. Başka bir kopya varsa yeni açılan çekilir;
+    /// paketsiz geliştirme sürümü (testler, swift run) hiç denetlenmez.
+    @Test("Tek kopya: başka kopya açıksa ona bırakılır")
+    func singleInstance() {
+        #expect(SingleInstance.otherCopy(bundleID: "a.b", me: 10, running: [(10, false)]) == nil)
+        #expect(SingleInstance.otherCopy(bundleID: "a.b", me: 10, running: [(10, false), (7, false)]) == 7)
+        #expect(SingleInstance.otherCopy(bundleID: "a.b", me: 10, running: [(10, false), (7, true)]) == nil)
+        #expect(SingleInstance.otherCopy(bundleID: nil, me: 10, running: [(7, false)]) == nil)
+        #expect(SingleInstance.otherCopy(bundleID: "", me: 10, running: [(7, false)]) == nil)
+    }
+
+    @Test("Yarım dosya temizliği klasörü ya da klasör dışını silmez")
+    func cleanupNeverTouchesFolders() throws {
+        let folder = TestEnvironment.scratch()
+        try FileManager.default.createDirectory(at: folder.appendingPathComponent("alt"), withIntermediateDirectories: true)
+        #expect(DownloadStore.isPlainFile(folder.appendingPathComponent("a.zip"), in: folder))
+        #expect(!DownloadStore.isPlainFile(folder.appendingPathComponent(".."), in: folder))
+        #expect(!DownloadStore.isPlainFile(folder.appendingPathComponent("alt"), in: folder))
+        #expect(!DownloadStore.isPlainFile(folder.appendingPathComponent("x/../../b.zip"), in: folder))
+        // Klasöre bir sembolik bağlantı üzerinden gelinse de (başka diske yönlendirilmiş İndirilenler) içindeki dosya.
+        let link = TestEnvironment.scratch().appendingPathComponent("baglanti")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: folder)
+        #expect(DownloadStore.isPlainFile(link.appendingPathComponent("a.zip"), in: folder))
+        #expect(DownloadStore.isPlainFile(folder.appendingPathComponent("a.zip"), in: link))
+    }
+
+    /// QA durum makinesi: geçersiz geçişler motora hiç gitmemeli.
+    @Test("Toplu komutlar yalnızca uygun durumdakilere gider; bitmiş ve hatalı olana dokunulmaz")
+    func bulkCommandsRespectStates() {
+        store.add(links: "https://a.example/1.zip\nhttps://a.example/2.zip\nhttps://a.example/3.zip")
+        let (done, failed, running) = (store.items[0], store.items[1], store.items[2])
+        done.setStatus(.completed)
+        failed.setStatus(.failed("x"))
+        var mark = engine.calls.count
+        func newCalls() -> [RecordingEngine.Call] {
+            defer { mark = engine.calls.count }
+            return Array(engine.calls.dropFirst(mark))
+        }
+
+        store.pauseAll()
+        #expect(newCalls() == [.pause(running.id)])
+        store.resumeAll()
+        #expect(newCalls() == [.resume(running.id)])
+        store.retryFailed()
+        #expect(newCalls() == [.resume(failed.id)])
+        #expect(done.status == .completed)
+    }
+
+    /// Listeden kaldırılmış (iptal edilmiş ya da silinip geri alma süresinde bekleyen) bir indirmenin eski satırına
+    /// gelen tıklama onu motorda yeniden başlatmamalı: dosya listede görünmeden inmeye devam ederdi.
+    @Test("Listede olmayan indirme duraklat/devam ile yeniden başlatılmaz")
+    func staleRowDoesNotResurrect() {
+        store.add(links: "https://a.example/1.zip\nhttps://a.example/2.zip")
+        let cancelled = store.items[0]
+        store.togglePause(cancelled)
+        store.cancel(cancelled)
+        let pending = store.items[0]
+        store.delete(pending)
+        let mark = engine.calls.count
+
+        store.togglePause(cancelled)
+        store.togglePause(pending)
+        #expect(engine.calls.count == mark)
+    }
+
     @Test("Sil → geri al: aynı yerine döner, inen indirme devam eder")
     func deleteUndo() {
         store.add(links: "https://a.example/1.zip\nhttps://a.example/2.zip\nhttps://a.example/3.zip")
@@ -220,6 +317,24 @@ struct StoreTests {
         #expect(store.visibleItems.map(\.fileName) == ["a-rapor.pdf"])
         store.searchText = "film"
         #expect(store.visibleItems.map(\.fileName) == ["b-film.mp4"])
+    }
+
+    /// QA Faz 7, KDDM-S-013: Türkçe sistemde "install" "INSTALL.TXT"yi bulmuyordu (Türkçe büyük/küçük harf: I ↔ ı),
+    /// İngilizcede "istanbul" "İstanbul.pdf"yi bulmuyordu. Arama I, İ, ı ve i'yi aynı harf sayıyor.
+    @Test("Arama noktalı/noktasız i'yi ayırmaz (Türkçe ve İngilizce dil ayarında)", arguments: ["tr_TR", "en_US"])
+    func searchIgnoresDottedAndDotlessI(locale: String) {
+        let locale = Locale(identifier: locale)
+        func found(_ query: String) -> [String] {
+            ["INSTALL.TXT", "İstanbul.pdf", "Ilık.mp3", "rapor.pdf"].filter { DownloadStore.matchesSearch($0, query, locale: locale) }
+        }
+        #expect(found("install") == ["INSTALL.TXT"])
+        #expect(found("İNSTALL") == ["INSTALL.TXT"])
+        #expect(found("istanbul") == ["İstanbul.pdf"])
+        #expect(found("ISTANBUL") == ["İstanbul.pdf"])
+        #expect(found("ılık") == ["Ilık.mp3"])
+        #expect(found("ilik") == ["Ilık.mp3"])
+        #expect(found("RAPOR") == ["rapor.pdf"])
+        #expect(found("xyz").isEmpty)
     }
 
     @Test("Aynı adresten önceki indirme bulunur")
@@ -317,6 +432,23 @@ struct StoreTests {
         // Değişiklik diske yazılır.
         store.cancel(store.items[0])
         #expect(archive.load().count == 2)
+    }
+
+    /// QA SA-01: Liste dosyası yazılamayınca (disk dolu, başka bir sürecin kilidi, klasörün yerinde dosya) hata yutuluyor
+    /// ama liste "kaydedildi" sayılıyordu; aynı liste bir daha yazılmıyor, son değişiklikler kayboluyordu.
+    @Test("Liste yazılamazsa kaydedildi sayılmaz; yazılabilir olunca aynı liste yine kaydedilir")
+    func failedSaveIsRetried() throws {
+        let blocker = TestEnvironment.scratch().appendingPathComponent("KDDownloadManager")
+        try Data().write(to: blocker) // Klasörün yerinde bir dosya: liste yazılamaz.
+        let archive = DownloadArchive(url: blocker.appendingPathComponent("downloads.json"))
+        let store = DownloadStore(engine: RecordingEngine(), archive: archive)
+        store.add(links: "https://a.example/kayit.zip")
+        store.save()
+        #expect(archive.load().isEmpty)
+
+        try FileManager.default.removeItem(at: blocker)
+        store.save()
+        #expect(archive.load().map(\.url) == ["https://a.example/kayit.zip"])
     }
 
     /// Profil ayarları eklentiyi göstermeyen (eklenti yok, okunamayan ya da başka düzende profil) ve az önce yazılmış

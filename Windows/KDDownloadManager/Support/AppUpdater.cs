@@ -184,7 +184,7 @@ public sealed partial class AppUpdater
         catch (Exception error)
         {
             if (IsInstalling) return;
-            State = quietly ? pending != null ? new UpdateState.Available(pending) : new UpdateState.Idle() : new UpdateState.Failed(error.Message);
+            State = quietly ? pending != null ? new UpdateState.Available(pending) : new UpdateState.Idle() : new UpdateState.Failed(Describe(error));
         }
         finally { isChecking = false; }
     }
@@ -204,6 +204,22 @@ public sealed partial class AppUpdater
     }
 
     sealed class UpdateException(string message) : Exception(message);
+
+    /// <summary>
+    /// What the Settings screen shows for a failed check or download. .NET's own texts are English and technical
+    /// ("No such host is known.", "The request was canceled due to the configured HttpClient.Timeout…", a JSON parse
+    /// error for a captive portal's page): network, timeout, unreadable answer and full disk get a plain sentence
+    /// (QA phase 7, KDDM-W-011). The updater's own messages and anything else are shown as they are.
+    /// </summary>
+    public static string Describe(Exception error) => error switch
+    {
+        UpdateException => error.Message,
+        TaskCanceledException or TimeoutException => L.T("Güncelleme sunucusu yanıt vermedi; biraz sonra tekrar deneyin"),
+        HttpRequestException => L.T("Güncelleme sunucusuna bağlanılamadı; internet bağlantınızı kontrol edin"),
+        System.Text.Json.JsonException or FormatException or InvalidOperationException { Source: "System.Text.Json" } => L.T("Güncelleme bilgisi okunamadı"),
+        IOException io when (io.HResult & 0xFFFF) is 0x70 or 0x27 => L.T("Diskte yer kalmadı"),
+        _ => error.Message,
+    };
 
     public static string AssetName(string version) => $"KDDownloadManager-Windows-{Architecture}-{version}.zip";
     public static string SetupAssetName(string version) => $"KDDownloadManager-Windows-{Architecture}-{version}-Setup.exe";
@@ -279,7 +295,7 @@ public sealed partial class AppUpdater
             else ReplaceAndRelaunch(staged);
         }
         catch (OperationCanceledException) { State = new UpdateState.Available(release); }
-        catch (Exception error) { State = new UpdateState.Failed(error.Message); }
+        catch (Exception error) { State = new UpdateState.Failed(Describe(error)); }
     }
 
     public void Cancel() => download?.Cancel();

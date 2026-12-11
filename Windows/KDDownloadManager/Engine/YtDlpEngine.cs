@@ -22,6 +22,9 @@ public sealed partial class YtDlpEngine : IDownloadEngine
         public StopReason? StopReason;
         public bool UsedCookies;
         public bool UsedSegmented;
+        /// <summary>The file yt-dlp moved into the download folder (KDFILE). A cancel landing at the end of the merge
+        /// can come right after the move; a cancelled download's file must not stay in the folder.</summary>
+        public string? MovedFile;
     }
 
     readonly HashSet<Guid> awaitingCookies = new();
@@ -188,8 +191,11 @@ public sealed partial class YtDlpEngine : IDownloadEngine
         });
         while (await process.StandardOutput.ReadLineAsync() is { } line)
         {
-            if (items.ContainsKey(item.Id) && job.StopReason == null)
-                foreach (var part in OutputLines(line)) Handle(part, item);
+            foreach (var part in OutputLines(line))
+            {
+                if (part.StartsWith("KDFILE ")) job.MovedFile = part["KDFILE ".Length..];
+                if (items.ContainsKey(item.Id) && job.StopReason == null) Handle(part, item);
+            }
         }
         await process.WaitForExitAsync();
         Finish(item, job, process.ExitCode, await lastError);
@@ -206,6 +212,8 @@ public sealed partial class YtDlpEngine : IDownloadEngine
             {
                 case StopReason.Cancel:
                     RemoveTemporaryFolder(item.Id);
+                    // The merge ended and the file was moved right before the cancel: to the Recycle Bin (undoable).
+                    if (job.MovedFile is { } moved && File.Exists(moved)) RecycleBin.Send(moved);
                     break;
                 case StopReason.Pause:
                     break;
@@ -562,8 +570,28 @@ public sealed partial class YtDlpEngine : IDownloadEngine
             try { File.Delete(fragment); } catch { }
     }
 
+    /// <summary>Right after yt-dlp and ffmpeg are killed a file in the folder can still be held open for a moment (the
+    /// dying process, Defender scanning the new file): the delete then failed and left the folder, often with the
+    /// fragments, until the next launch. Tried again a few times in the background.</summary>
     static void RemoveTemporaryFolder(Guid id)
     {
-        try { Directory.Delete(TemporaryFolder(id), true); } catch { }
+        var folder = TemporaryFolder(id);
+        if (TryDelete(folder)) return;
+        _ = Task.Run(async () =>
+        {
+            foreach (var delay in new[] { 250, 500, 1000, 2000, 4000, 8000 })
+            {
+                await Task.Delay(delay);
+                if (TryDelete(folder)) return;
+            }
+        });
+
+        static bool TryDelete(string folder)
+        {
+            try { Directory.Delete(folder, true); }
+            catch (DirectoryNotFoundException) { }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
+            return !Directory.Exists(folder);
+        }
     }
 }

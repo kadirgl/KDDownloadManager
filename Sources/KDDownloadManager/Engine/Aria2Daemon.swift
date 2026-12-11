@@ -23,12 +23,17 @@ final class Aria2Daemon {
             "--rpc-secret=\(secret)",
             // Uygulama kapanınca (çökse bile) aria2c de kapansın.
             "--stop-with-process=\(ProcessInfo.processInfo.processIdentifier)",
-            "--continue=true",
+            // "--continue=true" yok: kontrol dosyası (.aria2) olmayan aynı adlı dosyayı yarım indirme sanıp
+            // kullanıcının eski dosyasının üzerine yazıyordu. Kaldığı yerden devam .aria2 dosyasıyla zaten oluyor;
+            // aynı adlı dosya varsa aria2 yenisini "ad.1.uzantı" diye kaydeder.
             // 16 bağlantı bazı sunucularda IP'nin geçici olarak engellenmesine yol açıyor.
             "--max-connection-per-server=8",
             "--split=8",
             "--min-split-size=1M",
             "--file-allocation=none",
+            // Content-Disposition'da tırnaklı ham UTF-8 ad ("Yıllık Rapor.pdf") latin-1 sanılıp
+            // "YÄ±llÄ±k Rapor.pdf" diye kaydediliyordu; tarayıcılar gibi UTF-8 okunsun.
+            "--content-disposition-default-utf8=true",
             // Sunucu 503/429 dönerse bırakmadan bekleyip tekrar denesin.
             "--retry-wait=3",
             "--max-tries=8",
@@ -46,6 +51,9 @@ final class Aria2Daemon {
             "--dht-entry-point=dht.transmissionbt.com:6881",
             "--dht-file-path=\(AppFolders.support.appendingPathComponent("dht.dat").path)",
             "--dht-file-path6=\(AppFolders.support.appendingPathComponent("dht6.dat").path)",
+            // İlerleme kontrol dosyasına (.aria2) 10 sn'de bir yazılsın (varsayılan 60 sn). Uygulama ve aria2
+            // birlikte kapanınca (çökme, elektrik kesintisi) inmiş kısım kaybolup indirme baştan başlıyordu.
+            "--auto-save-interval=10",
             "--console-log-level=warn"
         ]
         process.standardOutput = FileHandle.nullDevice

@@ -89,14 +89,19 @@ Set-Content -NoNewline -Encoding ascii (Join-Path $Out 'yt-dlp.version') $YtDlpV
 
 # ffmpeg (paylaşımlı: ffmpeg.exe + ffprobe.exe aynı DLL'leri kullanıyor; statik sürümden ~2,5 kat küçük)
 $ffArch = if ($Arch -eq 'arm64') { 'winarm64' } else { 'win64' }
-$ffName = "ffmpeg-n9.0-latest-$ffArch-gpl-shared-9.0.zip"
 $ffCache = Join-Path $Cache "ffmpeg-$FfmpegRelease-$((Get-Date).ToString('yyyyMMdd'))"
 if ($FfmpegRelease -ne 'latest') { $ffCache = Join-Path $Cache "ffmpeg-$FfmpegRelease" }
 New-Item -ItemType Directory -Force $ffCache | Out-Null
 $ffRelease = "https://github.com/BtbN/FFmpeg-Builds/releases/download/$FfmpegRelease"
-$existing = Get-ChildItem $Cache -Recurse -Filter $ffName -ErrorAction SilentlyContinue | Select-Object -First 1
-if ($existing -and (Test-Path (Join-Path $existing.DirectoryName 'checksums.sha256'))) { $ffCache = $existing.DirectoryName }
 Get-File "$ffRelease/checksums.sha256" (Join-Path $ffCache 'checksums.sha256')
+# Dosya adındaki sürüm sabit yazılamaz: BtbN "latest"i yeni ffmpeg sürümüne geçince eskisinin dosyalarını kaldırıyor
+# (9.0 → 9.1'de önbelleği olmayan her makinede 404; KDDM-W-015). En yeni kararlı sürüm (nX.Y) listeden seçilir.
+$ffName = Get-Content (Join-Path $ffCache 'checksums.sha256') |
+    ForEach-Object { if ($_ -match "\s\*?(ffmpeg-n(\d+)\.(\d+)-latest-$ffArch-gpl-shared-\2\.\3\.zip)\s*$") {
+        [pscustomobject]@{ Name = $Matches[1]; Version = [version]"$($Matches[2]).$($Matches[3])" } } } |
+    Sort-Object Version -Descending | Select-Object -First 1 -ExpandProperty Name
+if (-not $ffName) { throw "checksums.sha256'da $ffArch için kararlı ffmpeg sürümü yok ($ffRelease)" }
+Write-Host "  ffmpeg: $ffName"
 $ffZip = Join-Path $ffCache $ffName
 Get-File "$ffRelease/$ffName" $ffZip
 Assert-Hash $ffZip (Find-Sum (Join-Path $ffCache 'checksums.sha256') $ffName)

@@ -28,8 +28,8 @@ extension YtDlpProcessSuites {
         private static func makeFixture(in folder: URL) throws {
             let ffmpeg = try #require(Executables.find("ffmpeg"))
             let jobs: [(input: [String], codec: [String], name: String, segment: String)] = [
-                (["-f", "lavfi", "-i", "testsrc=size=640x360:rate=25"], ["-c:v", "libx264", "-g", "25"], "sublist_1", "v360_%d.ts"),
-                (["-f", "lavfi", "-i", "testsrc=size=1280x720:rate=25"], ["-c:v", "libx264", "-g", "25"], "sublist_2", "v720_%d.ts"),
+                (["-f", "lavfi", "-i", "testsrc=size=640x360:rate=25"], ["-c:v", TestEnvironment.h264Encoder, "-g", "25"], "sublist_1", "v360_%d.ts"),
+                (["-f", "lavfi", "-i", "testsrc=size=1280x720:rate=25"], ["-c:v", TestEnvironment.h264Encoder, "-g", "25"], "sublist_2", "v720_%d.ts"),
                 (["-f", "lavfi", "-i", "sine=frequency=440"], ["-c:a", "aac"], "sublist_aud1", "a1_%d.aac"),
                 (["-f", "lavfi", "-i", "sine=frequency=880"], ["-c:a", "aac"], "sublist_aud2", "a2_%d.aac"),
             ]

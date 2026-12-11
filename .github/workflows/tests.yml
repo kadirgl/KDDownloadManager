@@ -1,0 +1,109 @@
+# Her push'ta ve çekme isteğinde testler (Tests/README.md):
+#   macOS (Apple Silicon): Mac uygulaması (swift test) + Chrome eklentisi (node --test, runner'daki Chrome ile)
+#   Windows (x64): Windows uygulamasının mantık katmanı (dotnet test). Gerçek x64 doğrulaması burada; yerelde
+#   x64 yalnızca ARM sanal makinede emülasyonla denenebiliyor.
+# Gerçek indirme testleri için ortak test sunucusu (Tests/Server/kdtest_server.py) yalnızca 127.0.0.1'de açılır.
+name: Testler
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mac:
+    name: macOS (Mac uygulaması + eklenti)
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: En yeni Xcode
+        run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"
+          swift --version
+
+      - name: Yardımcı programlar (aria2, ffmpeg, yt-dlp)
+        run: brew install aria2 ffmpeg yt-dlp
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Ortak test sunucusu
+        run: |
+          python3 Tests/Server/kdtest_server.py --host 127.0.0.1 --port 47700 > "$RUNNER_TEMP/kdtest_server.log" 2>&1 &
+          for i in $(seq 50); do curl -fs -o /dev/null http://127.0.0.1:47700/ && exit 0; sleep 0.2; done
+          cat "$RUNNER_TEMP/kdtest_server.log"; exit 1
+
+      - name: Testler
+        env:
+          KD_TEST_SERVER: http://127.0.0.1:47700
+        run: scripts/test.sh mac extension
+
+  windows:
+    name: Windows x64 (mantık katmanı)
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: İndirilen araçların önbelleği
+        uses: actions/cache@v4
+        with:
+          path: Windows/dist/cache
+          key: win-tools-x64-${{ hashFiles('Windows/scripts/bundle-tools.ps1') }}
+
+      - name: Yardımcı programlar (bundle-tools.ps1 -Arch x64)
+        run: |
+          powershell -ExecutionPolicy Bypass -File Windows\scripts\bundle-tools.ps1 -Arch x64
+          $t = "$PWD\Windows\dist\tools-x64"
+          "$t", "$t\yt-dlp", "$t\ffmpeg" | Add-Content $env:GITHUB_PATH
+
+      # Sunucu testlerle aynı adımda açılır: Windows runner'ı bir adımın başlattığı süreçleri adım bitince kapatıyor
+      # (ayrı adımda açılan sunucu testler başlarken yoktu, "actively refused").
+      - name: Testler (ortak test sunucusuyla)
+        env:
+          KD_TEST_SERVER: http://127.0.0.1:47700
+          DOTNET_CLI_TELEMETRY_OPTOUT: 1
+          DOTNET_NOLOGO: 1
+        run: |
+          # Sunucu sertifikalarını openssl ile üretir; runner'da yoksa Git'inkisi.
+          if (-not (Get-Command openssl -ErrorAction SilentlyContinue)) { $env:PATH = "C:\Program Files\Git\usr\bin;$env:PATH" }
+          $server = Start-Process python -PassThru -NoNewWindow -ArgumentList 'Tests/Server/kdtest_server.py','--host','127.0.0.1','--port','47700' `
+            -RedirectStandardOutput "$env:RUNNER_TEMP\kdtest_server.log" -RedirectStandardError "$env:RUNNER_TEMP\kdtest_server.err"
+          $up = $false
+          foreach ($i in 1..50) {
+            try { Invoke-WebRequest http://127.0.0.1:47700/ -UseBasicParsing | Out-Null; $up = $true; break } catch { Start-Sleep -Milliseconds 200 }
+          }
+          if (-not $up) { Get-Content "$env:RUNNER_TEMP\kdtest_server.err"; exit 1 }
+          dotnet test Tests/Windows -p:Platform=x64 --logger "trx;LogFileName=windows-x64.trx" --results-directory test-results
+          $code = $LASTEXITCODE
+          if ($server.HasExited) { Write-Host "::warning::Test sunucusu testler sırasında kapandı (çıkış $($server.ExitCode))" }
+          else { Stop-Process -Id $server.Id -Force }
+          exit $code
+
+      - name: Test sunucusunun günlüğü
+        if: failure()
+        run: Get-Content "$env:RUNNER_TEMP\kdtest_server.err" -Tail 60 -ErrorAction SilentlyContinue
+
+      - name: Sonuçlar
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64-test-results
+          path: test-results

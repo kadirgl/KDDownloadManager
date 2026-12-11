@@ -179,6 +179,42 @@ public class StoreTests
         Assert.Equal(["a-rapor.pdf"], store.VisibleItems.Select(i => i.FileName));
     }
 
+    /// <summary>QA phase 7, KDDM-S-013: on a Turkish system "install" did not find "INSTALL.TXT" (Turkish casing: I ↔ ı),
+    /// on an English one "istanbul" did not find "İstanbul.pdf". The search treats I, İ, ı and i as the same letter.</summary>
+    [Theory]
+    [InlineData("tr-TR")]
+    [InlineData("en-US")]
+    public void SearchIgnoresDottedAndDotlessI(string culture)
+    {
+        var previous = System.Globalization.CultureInfo.CurrentCulture;
+        System.Globalization.CultureInfo.CurrentCulture = new System.Globalization.CultureInfo(culture);
+        try
+        {
+            store.AddLinks("https://a.example/1.txt\nhttps://a.example/2.pdf\nhttps://a.example/3.mp3\nhttps://a.example/4.pdf");
+            var names = new[] { "INSTALL.TXT", "İstanbul.pdf", "Ilık.mp3", "rapor.pdf" };
+            for (var n = 0; n < names.Length; n++)
+            {
+                store.Items[n].FileName = names[n];
+                store.Items[n].SetStatus(DownloadStatus.Completed);
+            }
+            store.Tab = ListTab.Completed;
+            string[] Found(string query)
+            {
+                store.SearchText = query;
+                return store.VisibleItems.Select(i => i.FileName).ToArray();
+            }
+            Assert.Equal(["INSTALL.TXT"], Found("install"));
+            Assert.Equal(["INSTALL.TXT"], Found("İNSTALL"));
+            Assert.Equal(["İstanbul.pdf"], Found("istanbul"));
+            Assert.Equal(["İstanbul.pdf"], Found("ISTANBUL"));
+            Assert.Equal(["Ilık.mp3"], Found("ılık"));
+            Assert.Equal(["Ilık.mp3"], Found("ilik"));
+            Assert.Equal(["rapor.pdf"], Found("RAPOR"));
+            Assert.Empty(Found("xyz"));
+        }
+        finally { System.Globalization.CultureInfo.CurrentCulture = previous; }
+    }
+
     [Fact]
     public void WebPageInsteadOfFile()
     {
@@ -260,6 +296,133 @@ public class StoreTests
         Assert.DoesNotContain("start:" + paused.Id, engine.Calls);
         store.Cancel(store.Items[0]);
         Assert.Single(archive.Load());
+    }
+
+    /// <summary>QA SA-01: a list that could not be written (disk full, another process's lock, a file where the folder
+    /// should be) was still counted as saved; the same list was never written again and the last changes were lost.</summary>
+    [Fact]
+    public void FailedSaveIsRetried()
+    {
+        var blocker = Path.Combine(TestEnvironment.Scratch(), "KDDownloadManager");
+        File.WriteAllText(blocker, ""); // A file where the folder should be: the list can't be written.
+        var archive = new DownloadArchive(Path.Combine(blocker, "downloads.json"));
+        var store = new DownloadStore(new RecordingEngine(), archive);
+        store.AddLinks("https://a.example/kayit.zip");
+        store.Save();
+        Assert.Empty(archive.Load());
+
+        File.Delete(blocker);
+        store.Save();
+        Assert.Equal(["https://a.example/kayit.zip"], archive.Load().Select(i => i.Url));
+    }
+
+    /// <summary>QA SA-01: a read-only list file (UnauthorizedAccessException) escaped Save; on exit the engine was then
+    /// never shut down.</summary>
+    [WindowsFact]
+    public void ReadOnlyArchiveDoesNotThrow()
+    {
+        var path = Path.Combine(TestEnvironment.Scratch(), "downloads.json");
+        File.WriteAllText(path, "[]");
+        File.SetAttributes(path, FileAttributes.ReadOnly);
+        try
+        {
+            var store = new DownloadStore(new RecordingEngine(), new DownloadArchive(path));
+            store.AddLinks("https://a.example/salt-okunur.zip");
+            var error = Record.Exception(store.Save);
+            Assert.Null(error);
+        }
+        finally { File.SetAttributes(path, FileAttributes.Normal); }
+    }
+
+    /// <summary>QA phase 4: a name from the extension or the server cannot point outside the download folder; when the
+    /// same name comes a second time, the "(1)" name must come from the cleaned name too.</summary>
+    [Theory]
+    [InlineData("../../kacak.txt")]
+    [InlineData("..\\..\\AppData\\kacak.txt")]
+    [InlineData("C:\\Windows\\kacak.txt")]
+    [InlineData("alt/../../kacak.txt")]
+    [InlineData("..")]
+    [InlineData("\\\\server\\share\\kacak.txt")]
+    public void TraversalNames(string name)
+    {
+        for (var index = 1; index <= 2; index++)
+        {
+            store.Add([new DownloadRequest($"https://a.example/{index}-{Guid.NewGuid()}", name)]);
+            var item = store.Items[0];
+            foreach (var candidate in new[] { item.PreferredName, item.FileName }.OfType<string>())
+            {
+                Assert.True(candidate.IndexOfAny(['/', '\\', ':']) < 0 && !candidate.StartsWith('.'), candidate);
+                Assert.Equal(Path.GetFullPath(item.Folder), Path.GetDirectoryName(Path.GetFullPath(Path.Combine(item.Folder, candidate))));
+            }
+        }
+    }
+
+    /// <summary>A name taken from the address (a magnet's dn, a percent-encoded "/") cannot point outside the folder
+    /// either: "Delete with file" and the completion checks build the file's path from it.</summary>
+    [Theory]
+    [InlineData("magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=..%2F..%2F.zshrc")]
+    [InlineData("magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=..%5C..%5CAppData%5Ckacak")]
+    [InlineData("magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=..")]
+    [InlineData("https://a.example/indir/..%2F..%2F.zshrc")]
+    [InlineData("https://a.example/indir/..%5C..%5Ckacak.exe")]
+    [InlineData("https://a.example/indir/%2E%2E")]
+    public void TraversalFromAddress(string url)
+    {
+        var folder = TestEnvironment.Scratch();
+        var item = new DownloadItem(url, folder: folder);
+        Assert.True(item.FileName.IndexOfAny(['/', '\\', ':']) < 0 && !item.FileName.StartsWith('.') && item.FileName.Length > 0, item.FileName);
+        Assert.Equal(Path.GetFullPath(folder).TrimEnd(Path.DirectorySeparatorChar),
+                     Path.GetDirectoryName(Path.GetFullPath(Path.Combine(folder, item.FileName))));
+    }
+
+    [Fact]
+    public void CleanupNeverTouchesFolders()
+    {
+        var folder = TestEnvironment.Scratch();
+        Directory.CreateDirectory(Path.Combine(folder, "alt"));
+        Assert.True(DownloadStore.IsPlainFile(Path.Combine(folder, "a.zip"), folder));
+        Assert.False(DownloadStore.IsPlainFile(Path.Combine(folder, ".."), folder));
+        Assert.False(DownloadStore.IsPlainFile(Path.Combine(folder, "alt"), folder));
+        Assert.False(DownloadStore.IsPlainFile(Path.Combine(folder, "x", "..", "..", "b.zip"), folder));
+    }
+
+    /// <summary>QA state machine: invalid transitions must never reach the engine.</summary>
+    [Fact]
+    public void BulkCommandsRespectStates()
+    {
+        store.AddLinks("https://a.example/1.zip\nhttps://a.example/2.zip\nhttps://a.example/3.zip");
+        var (done, failed, running) = (store.Items[0], store.Items[1], store.Items[2]);
+        done.SetStatus(DownloadStatus.Completed);
+        failed.SetStatus(DownloadStatus.Failed("x"));
+        engine.Calls.Clear();
+
+        store.PauseAll();
+        Assert.Equal(["pause:" + running.Id], engine.Calls);
+        engine.Calls.Clear();
+        store.ResumeAll();
+        Assert.Equal(["resume:" + running.Id], engine.Calls);
+        engine.Calls.Clear();
+        store.RetryFailed();
+        Assert.Equal(["resume:" + failed.Id], engine.Calls);
+        Assert.True(done.IsCompleted);
+    }
+
+    /// <summary>A click on the old row of a download no longer in the list (cancelled, or deleted and waiting for undo)
+    /// must not restart it in the engine: the file would keep downloading without showing in the list.</summary>
+    [Fact]
+    public void StaleRowDoesNotResurrect()
+    {
+        store.AddLinks("https://a.example/1.zip\nhttps://a.example/2.zip");
+        var cancelled = store.Items[0];
+        store.TogglePause(cancelled);
+        store.Cancel(cancelled);
+        var pending = store.Items[0];
+        store.Delete(pending);
+        engine.Calls.Clear();
+
+        store.TogglePause(cancelled);
+        store.TogglePause(pending);
+        Assert.Empty(engine.Calls);
     }
 
     static BrowserExtension.Browser FakeBrowser(string name, string[] signal) =>

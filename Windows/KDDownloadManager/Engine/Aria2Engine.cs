@@ -53,7 +53,7 @@ public sealed partial class Aria2Engine : IDownloadEngine
         autoRetries.Remove(item.Id);
         if (item.Status.Kind != StatusKind.Paused || !gids.TryGetValue(item.Id, out var gid))
         {
-            // Failed or left from an earlier session: add again; --continue and the .aria2 file resume it.
+            // Failed or left from an earlier session: add again; the .aria2 control file resumes it.
             if (gids.Remove(item.Id, out var old)) Send("aria2.removeDownloadResult", old);
             Add(item);
             return;
@@ -282,7 +282,22 @@ public sealed partial class Aria2Engine : IDownloadEngine
         if (Long(status["completedLength"]) is { } done) item.DownloadedBytes = done;
 
         var state = Str(status["status"]);
-        if (pausedByUser.Contains(item.Id) && state is "active" or "waiting") return;
+        // The user's choice wins. aria2 may have refused the pause or resume: pressed in quick succession it answers
+        // "cannot be paused/unpaused now" while the previous command is still being handled, and the download stayed
+        // stuck the other way round (KDDM-S-016). When the state differs from the choice, send the command again;
+        // sending it twice is harmless if it simply has not been handled yet.
+        if (pausedByUser.Contains(item.Id))
+        {
+            if (state is "active" or "waiting")
+            {
+                Send("aria2.forcePause", gid);
+                return;
+            }
+        }
+        else if (state == "paused")
+        {
+            Send("aria2.unpause", gid);
+        }
 
         switch (state)
         {
@@ -311,6 +326,13 @@ public sealed partial class Aria2Engine : IDownloadEngine
                 item.DownloadedBytes = item.TotalBytes;
                 item.Destination = roots.GetValueOrDefault(item.Id);
                 detailsKnown.Remove(gid);
+                // If the partial file was deleted during the download, aria2 can keep writing to the deleted file and
+                // report it done; no "completed" row that cannot be opened.
+                if (item.Destination is { } destination && !File.Exists(destination) && !Directory.Exists(destination))
+                {
+                    item.SetStatus(DownloadStatus.Failed(L.T("İndirilen dosya bulunamadı; indirme sürerken silinmiş ya da taşınmış olabilir")));
+                    break;
+                }
                 item.SetStatus(DownloadStatus.Completed);
                 break;
         }
@@ -333,7 +355,7 @@ public sealed partial class Aria2Engine : IDownloadEngine
         var attempt = autoRetries.GetValueOrDefault(item.Id);
         if (item.Source != DownloadSource.Direct || attempt >= RetryDelays.Length
             || !(ConnectionErrorCodes.Contains(code) || message.Contains("No URI available"))
-            || IsPermanentHttpError(message)) return false;
+            || IsPermanentHttpError(message) || ErrorText.IsCertificateError(message)) return false;
         autoRetries[item.Id] = attempt + 1;
         singleConnection.Add(item.Id);
         if (gids.Remove(item.Id, out var old)) Send("aria2.removeDownloadResult", old);
@@ -381,7 +403,7 @@ public sealed partial class Aria2Engine : IDownloadEngine
     {
         var path = Path.Combine(item.Folder, item.FileName);
         var control = path + ".aria2";
-        return File.Exists(control) ? [path, control] : [];
+        return File.Exists(control) && Store.DownloadStore.IsPlainFile(path, item.Folder) ? [path, control] : [];
     }
 
     static void Delete(IEnumerable<string> files)

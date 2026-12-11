@@ -138,8 +138,15 @@ struct DownloadArchive {
         return (try? encoder.encode(records)) ?? Data()
     }
 
-    func write(_ data: Data) {
-        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? data.write(to: url, options: .atomic)
+    /// Yazılamazsa (disk dolu, izin yok, başka bir sürecin kilidi) false; liste kaydedilmiş sayılmamalı.
+    @discardableResult
+    func write(_ data: Data) -> Bool {
+        do {
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try data.write(to: url, options: .atomic)
+            return true
+        } catch {
+            return false
+        }
     }
 }

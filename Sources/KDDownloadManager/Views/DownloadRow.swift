@@ -27,6 +27,7 @@ struct DownloadRow: View {
                     Spacer(minLength: 0)
                     if !isCompleted {
                         Text(AppLanguage.percent(item.progress))
+                            .accessibilityIdentifier("RowPercent")
                             .font(.system(size: 13, weight: .medium))
                             .foregroundStyle(Theme.secondaryText)
                             .monospacedDigit()
@@ -199,21 +200,23 @@ struct DownloadRow: View {
                     }
                 }
                 if showSecondary {
-                    iconButton("trash", help: String(localized: "İndirmeyi sil")) { store.delete(item) }
+                    iconButton("trash", help: String(localized: "İndirmeyi sil"), id: "RowDelete") { store.delete(item) }
                 }
-                iconButton(pauseSymbol, help: pauseHelp) { store.togglePause(item) }
+                iconButton(pauseSymbol, help: pauseHelp, id: "RowToggle") { store.togglePause(item) }
             }
         }
         .animation(.easeOut(duration: 0.15), value: showSecondary)
     }
 
-    private func iconButton(_ symbol: String, help: String, action: @escaping () -> Void) -> some View {
+    /// `id`: dile bağlı olmayan erişilebilirlik kimliği (arayüz testleri bununla bulur, Tests/MacUI).
+    private func iconButton(_ symbol: String, help: String, id: String = "", action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
         }
         .buttonStyle(GlassIconButtonStyle(size: 36))
         .help(help)
         .accessibilityLabel(help)
+        .accessibilityIdentifier(id)
         .transition(.opacity.combined(with: .scale(scale: 0.9)))
     }
 
