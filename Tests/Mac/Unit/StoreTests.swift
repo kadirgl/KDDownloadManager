@@ -149,8 +149,8 @@ struct StoreTests {
             store.add([DownloadRequest(url: "https://a.example/\(index)-\(UUID().uuidString)", filename: name)])
             let item = store.items[0]
             for candidate in [item.preferredName, item.fileName].compactMap({ $0 }) {
-                let resolved = item.folder.appendingPathComponent(candidate).standardizedFileURL
-                #expect(resolved.deletingLastPathComponent() == item.folder.standardizedFileURL, "\(candidate)")
+                let resolved = item.folder.appendingPathComponent(candidate).deletingLastPathComponent().resolvingSymlinksInPath()
+                #expect(resolved.path == item.folder.resolvingSymlinksInPath().path, "\(candidate)")
                 #expect(!candidate.contains("/") && !candidate.hasPrefix("."), "\(candidate)")
             }
         }
@@ -166,8 +166,8 @@ struct StoreTests {
     ])
     func traversalFromAddress(url: String) {
         let item = DownloadItem(url: url, folder: TestEnvironment.scratch())
-        let resolved = item.folder.appendingPathComponent(item.fileName).standardizedFileURL
-        #expect(resolved.deletingLastPathComponent() == item.folder.standardizedFileURL, "\(item.fileName)")
+        let resolved = item.folder.appendingPathComponent(item.fileName).deletingLastPathComponent().resolvingSymlinksInPath()
+        #expect(resolved.path == item.folder.resolvingSymlinksInPath().path, "\(item.fileName)")
         #expect(!item.fileName.contains("/") && !item.fileName.hasPrefix(".") && !item.fileName.isEmpty, "\(item.fileName)")
     }
 
@@ -190,6 +190,11 @@ struct StoreTests {
         #expect(!DownloadStore.isPlainFile(folder.appendingPathComponent(".."), in: folder))
         #expect(!DownloadStore.isPlainFile(folder.appendingPathComponent("alt"), in: folder))
         #expect(!DownloadStore.isPlainFile(folder.appendingPathComponent("x/../../b.zip"), in: folder))
+        // Klasöre bir sembolik bağlantı üzerinden gelinse de (başka diske yönlendirilmiş İndirilenler) içindeki dosya.
+        let link = TestEnvironment.scratch().appendingPathComponent("baglanti")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: folder)
+        #expect(DownloadStore.isPlainFile(link.appendingPathComponent("a.zip"), in: folder))
+        #expect(DownloadStore.isPlainFile(folder.appendingPathComponent("a.zip"), in: link))
     }
 
     /// QA durum makinesi: geçersiz geçişler motora hiç gitmemeli.

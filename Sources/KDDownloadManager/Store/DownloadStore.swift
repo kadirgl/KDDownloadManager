@@ -643,10 +643,14 @@ final class DownloadStore {
     /// (video, yt-dlp uzantıyı kendisi ekliyor) uzantısız döner.
     /// Yarım dosya temizliğinin sileceği yol gerçekten klasörün içindeki bir dosya mı? removeItem klasörü içeriğiyle
     /// birlikte siler; ad ".." olsaydı indirme klasörünün üstü (ev klasörü) silinebilirdi.
+    /// Yollar sembolik bağlantıları çözülerek karşılaştırılır: URL eşitliği sondaki "/"a, standardizedFileURL de
+    /// yolun var olup olmamasına göre değişiyor ("/private/tmp" ↔ "/tmp"; bağlantı olan İndirilenler klasörü).
     nonisolated static func isPlainFile(_ file: URL, in folder: URL) -> Bool {
         var isFolder: ObjCBool = false
         let exists = FileManager.default.fileExists(atPath: file.path, isDirectory: &isFolder)
-        return file.standardizedFileURL.deletingLastPathComponent() == folder.standardizedFileURL
+        let name = file.lastPathComponent
+        return !["", ".", ".."].contains(name)
+            && file.deletingLastPathComponent().resolvingSymlinksInPath().path == folder.resolvingSymlinksInPath().path
             && !(exists && isFolder.boolValue)
     }
 
