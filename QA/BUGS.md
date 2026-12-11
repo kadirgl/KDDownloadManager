@@ -38,7 +38,7 @@
 | KDDM-W-006 | P2 | Performans / arayüz | Windows listesi sanal değil: 490 tamamlanan indirmede panel ~0,6 sn donuyor, +120 MB bellek | Windows | Düzeltildi, doğrulandı (Faz 6) |
 | KDDM-W-007 | P2 | Performans / sızıntı | KDDM-W-006 düzeltmesinin gerilemesi: panel açıkken biten her indirme CPU ve bellek bırakıyor (1 saatte CPU 4,3 → 10 sn/dk) | Windows (yalnızca bu dal) | Düzeltildi, doğrulandı (Faz 6) |
 | KDDM-W-008 | **P1** | Performans / sızıntı | Panelin her açılışı liste sayfasını ve satırlarını bellekte bırakıyor; 490 indirmeyle 10 açılışta 183 MB → 1,17 GB | Windows (1.10.x'te var) | Düzeltildi, doğrulandı (Faz 6) |
-| KDDM-M-004 | **P1** | Dağıtım | Gömülü aria2c macOS 26, ffmpeg/ffprobe/qjs macOS 27 istiyor; uygulama ve site "macOS 14+" diyor. Eski macOS'ta indirme yapılamaz | Mac (1.10.1–1.10.10) | **Açık**: koruma eklendi, düzeltme karar bekliyor |
+| KDDM-M-004 | **P1** | Dağıtım | Gömülü aria2c macOS 26, ffmpeg/ffprobe/qjs macOS 27 istiyor; uygulama ve site "macOS 14+" diyor. Eski macOS'ta indirme yapılamaz | Mac (1.10.1–1.10.10) | Düzeltildi: araçlar kaynaktan 14.0 için derleniyor |
 | KDDM-W-013 | P2 | Eşzamanlılık / veri | Başka klasördeki kopya (taşınabilir zip, x64 paket) kurulu uygulamanın yanında aynı listeyle çalışıyor | Windows | Düzeltildi, doğrulandı (Faz 8) |
 | KDDM-S-015 | P3 | Test altyapısı | Doğrudan `swift test` / `dotnet test` geçici klasörde kök bırakıyor: 1 günde Mac 5,3 GB, VM 8,8 GB | Mac + Windows (testler) | Düzeltildi, doğrulandı (Faz 8) |
 | KDDM-S-013 | P2 | Arama / Türkçe | Türkçe sistemde aramada I/ı/İ eşleşmiyor: "install" "INSTALL.TXT"yi, "istanbul" "ISTANBUL"u bulmuyor | Mac + Windows | Düzeltildi, doğrulandı (Faz 7) |
@@ -49,7 +49,7 @@
 | KDDM-S-014 | P3 | Dil | Dil değişince listedeki eski hata mesajları eski dilde kalıyor (metin olarak kaydediliyor) | Mac + Windows | Açık (gözlem) |
 | KDDM-S-009 | P3 | Hız sınırı | İndirmeye özel hız sınırı hedefin %6–14 altında kalıyor (hedef ±%10) | Mac + Windows | Açık (gözlem, aria2) |
 
-**Dağılım:** P0: 0 · P1: 5 · P2: 13 · P3: 14. Açık: 4 (KDDM-M-004, KDDM-S-004, KDDM-S-009, KDDM-S-014).
+**Dağılım:** P0: 0 · P1: 5 · P2: 13 · P3: 14. Açık: 3 (KDDM-S-004, KDDM-S-009, KDDM-S-014).
 
 ---
 
@@ -570,7 +570,7 @@
 
 # Faz 8: dağıtım
 
-## KDDM-M-004 (AÇIK): Gömülü araçlar desteklenen en eski macOS'ta çalışmıyor
+## KDDM-M-004: Gömülü araçlar desteklenen en eski macOS'ta çalışmıyor
 
 - **Platform:** Mac, yayımlanmış 1.10.1–1.10.10 (arm64). **Önem:** P1. "macOS 14 veya üstü" diyen sitenin ve uygulamanın kullanıcılarından macOS 27'den eski sistemdekiler etkileniyor.
 - **Kanıt:** 1.10.10 paketindeki her Mach-O dosyasının istediği en düşük macOS (`vtool -show-build`, `minos`):
@@ -585,10 +585,17 @@
 - **Beklenen etki (dyld kuralı; eski macOS'ta çalıştırılarak doğrulanmadı):** dyld, ikilinin `minos`'u sistemden yeniyse onu yüklemez. macOS 14/15'te aria2c başlamaz: hiçbir indirme olmaz. macOS 26'da aria2c çalışır ama ffmpeg (video birleştirme, MP3) ve qjs (yt-dlp'nin YouTube imza çözümü) başlamaz. Gerçek bir macOS 14/15/26 makinesinde doğrulanmalı.
 - **Kök neden:** `scripts/bundle-tools.sh` aria2c, ffmpeg, ffprobe ve qjs'i bu Mac'teki Homebrew'dan kopyalıyor. Homebrew şişeleri makinenin kendi macOS sürümü için seçiliyor. Paketleme Mac'i macOS 27'ye geçince araçlar da 27 istemeye başladı.
 - **Eklenen koruma:** `scripts/check-min-os.sh` paketteki her Mach-O dosyasını `LSMinimumSystemVersion` ile karşılaştırıyor; `package-app.sh` imzadan önce çalıştırıyor. 1.10.10 paketinde: 28 dosya, **FAIL**. Düzeltilene kadar sürüm paketlenemez.
-- **Düzeltme seçenekleri (karar gerekiyor):**
-  1. aria2, ffmpeg (yalnızca gereken codec'lerle) ve QuickJS'i `MACOSX_DEPLOYMENT_TARGET=14.0` ile kaynaktan derleyen bir betik. Doğru çözüm; kaynak indirme ve derleme süresi gerekiyor.
-  2. Hazır, eski macOS'u destekleyen statik ikililer (resmi aria2 sürümü, ffmpeg statik derlemeleri). Hızlı ama dış kaynaklı ikili.
-  3. `LSMinimumSystemVersion`'ı 27'ye yükseltip siteyi düzeltmek. Kolay ama kullanıcı kaybı.
+- **Düzeltme (seçilen: kaynaktan derleme):** Yeni `scripts/build-tools.sh` aria2 1.37.0, ffmpeg 9.1 (+ LAME 4.1) ve QuickJS 2026-06-04'ü `Package.swift`'teki en eski macOS (14.0) için kaynaktan derliyor. Kaynaklar SHA-256 ile doğrulanıyor (özetler Homebrew tariflerinden), sonuç `dist/cache`'te saklanıyor (ilk derleme ~3 dk, sonra atlanıyor). `bundle-tools.sh` artık Homebrew'a bakmıyor.
+  - aria2: AppleTLS, sistemin libxml2/sqlite3/zlib'i. Özellikler Homebrew'dakiyle aynı (BitTorrent, Firefox3 Cookie, GZip, HTTPS, Message Digest, Metalink, XML-RPC); yalnızca uygulamanın kullanmadığı SFTP yok.
+  - ffmpeg: yerleşik çözücüler/birleştiriciler, libmp3lame, SecureTransport, VideoToolbox/AudioToolbox. Video yeniden kodlanmadığı için x264 vb. yok; `--enable-gpl` gerekmiyor, ffmpeg LGPL.
+  - Dört program da statik: yalnızca `/usr/lib` ve `/System` kütüphanelerine bağlı. `dist/tools/lib` boş; paket 101 MB.
+- **Doğrulama:**
+  - `vtool`: aria2c, ffmpeg, ffprobe, qjs `minos 14.0`. `package-app.sh` → `check-min-os.sh`: "109 Mach-O dosyası macOS 14.0 ile uyumlu" (önce 28 dosya FAIL).
+  - Gerçek YouTube videosu (yt-dlp + qjs + aria2c, yeni araçlar): MP4'e birleştirme (h264 + aac) ve MP3'e dönüştürme başarılı.
+  - Yerel web-seed'li torrent (DHT kapalı): aria2c indirdi, SHA-256 tuttu.
+  - Mac test takımı yalnızca yeni araçlarla (`KD_NO_HOMEBREW=1`, PATH'te yalnızca paketteki araçlar): iki tam koşu 187/187. Homebrew araçlarıyla da 187/187.
+  - Eski bir macOS'ta (14/15/26) çalıştırılarak doğrulanmadı; bu Mac 27.2.1.
+- **Testlerdeki değişiklik:** HLS ve birleştirme testleri örnek videoyu `libx264` ile üretiyordu; yeni ffmpeg'de yok. `TestEnvironment.h264Encoder` libx264 yoksa `h264_videotoolbox` seçiyor. Birleştirme-iptal testi VideoToolbox'ta 1080p'ye geçti (720p'de dosya ~100 MB'ta kalıp birleştirme iptalden önce bitiyordu). O test örnek videoyu ana aktörde ffmpeg'i bekleyerek üretiyordu; yan yana koşan hız sınırı testinin ilerlemesi donup ölçüm %52'ye düşüyordu (Homebrew araçları + VideoToolbox ile de aynı). Üretim artık ana aktörün dışında.
 - **Windows:** Sorun yok. Araçlar sabit sürümlerden indiriliyor (`bundle-tools.ps1`); x64 paketi de emülasyonda çalıştı (aşağıda).
 
 ## KDDM-W-013: Başka klasördeki kopya yanında çalışıyor
@@ -621,7 +628,7 @@
 | Self-contained | — | `SelfContained` ve `WindowsAppSDKSelfContained` açık; paket .NET ve App SDK'yi içeriyor (`coreclr.dll`, `Microsoft.WindowsAppRuntime.dll`) |
 | x64 | — | x64 debug derlemesi ARM VM'de emülasyonda: uygulama ve aria2c x64 (makine 8664) çalıştı; 50 MB / 8 bağlantı indirme tamamlandı, SHA-256 doğru; x64 yt-dlp, ffmpeg, qjs başlıyor. Yayın x64 derlemesi de açıldı (KDDM-W-013'ü bu buldu) |
 | Kaldırma (sessiz) | — | `unins000 /VERYSILENT`: program klasörü, oturum açılışı kaydı, kaldırma kaydı, Başlat menüsü kısayolu silindi; uygulama kapatıldı; aria2 kalmadı. Liste ve ayarlar kaldı (tasarım gereği; etkileşimli kaldırmada sorulur). magnet/.torrent kaydı yalnızca bu kopyayı gösteriyorsa siliniyor (kod incelemesi). Yeniden kurulumda liste geri geldi |
-| macOS sürümleri | Bu Mac macOS 27.2.1. Uygulama 14.0 diyor; KDDM-M-004 yüzünden 27'den eski sistemlerde indirme beklenmiyor. 14/15/26'da çalıştırılmadı | — |
+| macOS sürümleri | Bu Mac macOS 27.2.1. Uygulama 14.0 diyor; KDDM-M-004 düzeltmesinden sonra paketteki her dosya 14.0 istiyor (`check-min-os.sh`). 14/15/26'da çalıştırılmadı | — |
 | CI | GitHub Actions iş akışı yok (yalnızca Pages yayını) | Aynı; x64 hiçbir yerde otomatik test edilmiyor |
 
 **Çalıştırılmayanlar:**

@@ -45,7 +45,7 @@
 | P-12 | Bildirim altyapısı | `UNUserNotificationCenter` | Windows App SDK kaydı bu derlemede başarısız (`0x8007007E`); tepsi balonu | İkisi de çalışıyor; balona tıklamak Mac gibi biten dosyayı gösteriyor, diğerlerinde paneli açıyor. Kayıt hatasının nedeni (paketlenmemiş, kendi içinde .NET) ayrıca incelenebilir. |
 | P-13 | Tek kopya | Paket kimliğiyle; her konumdaki kopya yakalanıyor (KDDM-M-001) | ~~Yalnızca aynı .exe~~ → veri klasörü kilidiyle her konum | **Giderildi** (KDDM-W-013, Faz 8). |
 | P-14 | Kod imzası | Developer ID + noter onayı | İmzasız (SmartScreen uyarısı) | Bilinen; Windows için kod imzalama sertifikası gerekiyor. |
-| P-15 | Gömülü araçların kaynağı | Paketleyen Mac'in Homebrew'u (o macOS sürümüne bağlı, KDDM-M-004) | Sabit sürümlü indirmeler | Mac tarafı karar bekliyor. |
+| P-15 | Gömülü araçların kaynağı | Sabit sürümlü kaynaklardan, macOS 14.0 için derleniyor (`build-tools.sh`, KDDM-M-004) | Sabit sürümlü indirmeler | İki tarafta da sabit sürüm ve SHA-256. Mac ffmpeg'i LGPL ve libx264'süz (video yeniden kodlanmıyor). |
 | P-16 | Kaldırıp yeniden kurunca "oturum açınca başlat" | Uygulama çöpe atılınca giriş öğesi sistemde kalıyor | Kaldırıcı Run kaydını siliyor; yeniden kurulumda kapalı (anahtar gerçek durumu gösteriyor) | Tasarım farkı; hata sayılmadı. |
 
 ## Tasarım gereği farklı (hata değil)
