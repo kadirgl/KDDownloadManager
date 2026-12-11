@@ -149,9 +149,13 @@ struct SharedServerSpecialTests {
 
     /// Disk doldu: KD_TEST_FULL_VOLUME küçük bir birimin yolu (örn. 20 MB'lık bir disk imajı). İndirme anlaşılır bir
     /// "Diskte yer kalmadı" hatasıyla düşmeli, sonsuza dek yeniden denememeli.
-    @Test("Disk dolu: anlaşılır hata", .enabled(if: ProcessInfo.processInfo.environment["KD_TEST_FULL_VOLUME"] != nil))
+    @Test("Disk dolu: anlaşılır hata",
+          .enabled(if: !(ProcessInfo.processInfo.environment["KD_TEST_FULL_VOLUME"] ?? "").isEmpty))
     func diskFull() async throws {
         let volume = URL(fileURLWithPath: ProcessInfo.processInfo.environment["KD_TEST_FULL_VOLUME"]!)
+        // Yol bir birimin kökü olmalı; yanlış yol verilince 50 MB çalışma klasörüne inmesin.
+        let isVolume = try volume.resourceValues(forKeys: [.isVolumeKey]).isVolume == true
+        try #require(isVolume, "KD_TEST_FULL_VOLUME bir birim değil: \(volume.path)")
         let name = unique("kd-full.bin")
         var request = DownloadRequest(url: SharedServer.resolve("{http}/file/\(name)?size=50000000"), filename: name)
         request.savePath = volume.appendingPathComponent(name).path
