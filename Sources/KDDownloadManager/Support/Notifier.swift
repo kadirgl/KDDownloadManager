@@ -10,7 +10,11 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     /// Bildirim merkezi yalnızca .app paketinden çalışırken kullanılabilir; paketsiz çalıştırılabilir
     /// dosyada (swift run, geliştirme senaryoları) çağrıldığında süreç çöküyor.
     static var isAvailable: Bool {
-        Bundle.main.bundleURL.pathExtension == "app" && Bundle.main.bundleIdentifier != nil
+        #if DEBUG
+        // Arayüz testlerinin kopyası (Tests/MacUI) bildirim izni istemesin.
+        if ProcessInfo.processInfo.environment["KD_UI_TEST"] != nil { return false }
+        #endif
+        return Bundle.main.bundleURL.pathExtension == "app" && Bundle.main.bundleIdentifier != nil
     }
 
     private nonisolated static let fileKey = "file"

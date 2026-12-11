@@ -194,6 +194,7 @@ struct AddLinkView: View {
                 .foregroundStyle(Theme.secondaryText)
                 .padding(.top, 9)
             TextEditor(text: $text)
+                .accessibilityIdentifier("AddLinkUrl")
                 .font(.system(size: 13))
                 .scrollContentBackground(.hidden)
                 .focused($editorFocused)
@@ -213,6 +214,7 @@ struct AddLinkView: View {
                 Label("Yapıştır", systemImage: "doc.on.clipboard")
             }
             .buttonStyle(GlassCapsuleButtonStyle(height: 28, fontSize: 12))
+            .accessibilityIdentifier("AddLinkPaste")
             .fixedSize()
             .padding(.top, 3)
         }
@@ -371,6 +373,7 @@ struct AddLinkView: View {
                 .disabled(links.isEmpty || invalidReason != nil || isChecking)
                 .keyboardShortcut(.return, modifiers: .command)
                 .help("İndir (⌘↩)")
+                .accessibilityIdentifier("AddLinkDownload")
             }
         }
         .padding(.horizontal, Theme.margin - 4)
@@ -458,9 +461,16 @@ struct AddLinkView: View {
 
     /// Panodaki metinden çıkan linkler (yoksa nil).
     private var clipboardLinks: String? {
-        guard let string = NSPasteboard.general.string(forType: .string) else { return nil }
+        guard let string = Self.pasteboard.string(forType: .string) else { return nil }
         let found = DownloadStore.parseLinks(string)
         return found.isEmpty ? nil : found.joined(separator: "\n")
+    }
+
+    /// Arayüz testlerinin kopyası (KD_UI_TEST, yalnızca Debug) kullanıcının panosunu okumaz, ayrı adlı bir panoyu
+    /// kullanır. Test linki oraya koyup "Yapıştır"a basar (Tests/MacUI; XCUITest'in typeText'i Türkçe klavye
+    /// düzeninde "i" harfini düşürüyor).
+    private static var pasteboard: NSPasteboard {
+        AppDelegate.isUITestCopy ? NSPasteboard(name: NSPasteboard.Name("com.kadirgul.KDDownloadManager.uitest")) : .general
     }
 
     private func pasteFromClipboard() {

@@ -18,6 +18,15 @@ struct KDDownloadManagerApp: App {
 /// Liste ve Chrome köprüsü burada yaşıyor: panel hiç açılmasa da uygulama açılır açılmaz çalışmalılar.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    /// Arayüz testlerinin kopyası (Tests/MacUI, KD_UI_TEST; yalnızca Debug): oturum açılış öğesi olarak kaydolmaz.
+    static var isUITestCopy: Bool {
+        #if DEBUG
+        ProcessInfo.processInfo.environment["KD_UI_TEST"] != nil
+        #else
+        false
+        #endif
+    }
+
     /// SwiftUI sahneyi açılış bildiriminden önce de kurabildiği için ayar taşıma burada, ilk erişimde yapılıyor.
     lazy var store: DownloadStore = {
         SettingsKey.applyFirstRunDefaults()
@@ -79,7 +88,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         // İlk kurulumda oturum açınca başlat; geçici (AppTranslocation) bir yoldan açıldıysa kayıt o yolu tutardı,
         // kalıcı yerden açılınca yapılır.
-        if UserDefaults.standard.bool(forKey: SettingsKey.launchAtLoginPending), LaunchAtLogin.isAvailable,
+        if UserDefaults.standard.bool(forKey: SettingsKey.launchAtLoginPending), LaunchAtLogin.isAvailable, !Self.isUITestCopy,
            !Bundle.main.bundlePath.contains("/AppTranslocation/"), !Bundle.main.bundlePath.hasPrefix("/Volumes/") {
             try? LaunchAtLogin.set(true)
             UserDefaults.standard.removeObject(forKey: SettingsKey.launchAtLoginPending)

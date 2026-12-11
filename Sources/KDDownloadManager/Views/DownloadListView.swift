@@ -21,6 +21,7 @@ struct DownloadListView: View {
                 .keyboardShortcut("n")
                 .help("Link ekle (⌘N)")
                 .accessibilityLabel("Link ekle")
+                .accessibilityIdentifier("AddLink")
 
                 Button { store.route = .settings } label: {
                     Image(systemName: "gearshape")
@@ -297,6 +298,7 @@ private struct UndoToast: View {
                 }
                 .buttonStyle(GlassCapsuleButtonStyle(height: 28, fontSize: 12))
                 .help("Geri al (⌘Z)")
+                .accessibilityIdentifier("Undo")
             }
             .padding(.leading, 14)
             .padding(.trailing, 5)
