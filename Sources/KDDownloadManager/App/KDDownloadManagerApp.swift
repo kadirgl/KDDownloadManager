@@ -100,6 +100,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Task {
                 try? await Task.sleep(for: .seconds(0.6))
                 statusController.open()
+                // KD_PERF_CYCLE=N: paneli N kez kapatıp açar, sonunda kapalı bırakır (sızıntı ölçümü, KDDM-W-008'in Mac karşılığı).
+                if let cycles = ProcessInfo.processInfo.environment["KD_PERF_CYCLE"].flatMap(Int.init) {
+                    try? await Task.sleep(for: .seconds(1))
+                    for _ in 0..<cycles {
+                        statusController.close()
+                        try? await Task.sleep(for: .seconds(0.5))
+                        statusController.open()
+                        try? await Task.sleep(for: .seconds(1))
+                    }
+                    statusController.close()
+                    print("KDPERF cycle: \(cycles) done")
+                }
                 if ProcessInfo.processInfo.environment["KD_PERF_SCROLL"] != nil {
                     try? await Task.sleep(for: .seconds(2))
                     // Eklenen indirmeler İnenler sekmesine geçirir; ölçülecek sekmeye dön.
