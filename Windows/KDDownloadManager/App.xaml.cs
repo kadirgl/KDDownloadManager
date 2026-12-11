@@ -104,10 +104,14 @@ public partial class App : Application
         VideoFormats.WarmUp();
         AppUpdater.Shared.StartAutomaticChecks();
         if (Directory.Exists(BrowserExtension.Folder)) BrowserExtension.RefreshFolder();
-        StartMenu.EnsureShortcut();
-        if (Settings.ApplyFirstRunDefaults())
-            try { LaunchAtLogin.Set(true); } catch { }
-        LaunchAtLogin.Refresh();
+        var firstRun = Settings.ApplyFirstRunDefaults();
+        if (!AppFolders.IsTestCopy)
+        {
+            StartMenu.EnsureShortcut();
+            if (firstRun)
+                try { LaunchAtLogin.Set(true); } catch { }
+            LaunchAtLogin.Refresh();
+        }
         ListenForQuitSignal();
 
         var activation = AppInstance.GetCurrent().GetActivatedEventArgs();
@@ -121,7 +125,14 @@ public partial class App : Application
             var links = arguments.Where(IsOpenable).ToList();
             if (links.Count > 0) store.Open(links);
             // Started by hand (not at sign-in, not for a link): show the panel so the user sees the app is running.
-            else if (!arguments.Contains("--background")) OpenPanel();
+            else if (!arguments.Contains("--background"))
+            {
+#if DEBUG
+                // Performance measurements (QA phase 6): open on the Completed tab.
+                if (Environment.GetEnvironmentVariable("KD_OPEN_PANEL") == "completed") store.Tab = ListTab.Completed;
+#endif
+                OpenPanel();
+            }
         }
     }
 

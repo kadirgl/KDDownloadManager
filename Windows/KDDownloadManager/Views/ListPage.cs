@@ -191,6 +191,15 @@ public sealed class ListPage : UserControl
 
     void Refresh()
     {
+#if DEBUG
+        var timer = System.Diagnostics.Stopwatch.StartNew();
+        try { RefreshAll(); }
+        finally { PerfLog.Add("refresh", timer.Elapsed.TotalMilliseconds, store.Items.Count, rows.Children.Count); }
+    }
+
+    void RefreshAll()
+    {
+#endif
         RefreshBanners();
         var tabHasItems = store.Items.Any(i => store.Tab.Includes(i.Status));
         RefreshSearch(tabHasItems);
