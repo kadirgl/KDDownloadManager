@@ -316,9 +316,17 @@ final class Aria2Engine: DownloadEngine {
         }
 
         let state = status["status"]?.stringValue
-        // Duraklatma komutu henüz işlenmediyse "active" görebiliriz; kullanıcının isteği geçerli.
-        if pausedByUser.contains(item.id), state == "active" || state == "waiting" {
-            return
+        // Kullanıcının istediği durum geçerli. aria2 duraklatma ya da devam komutunu reddetmiş olabilir: art arda
+        // basılınca önceki komut işlenirken "cannot be paused/unpaused now" diyor ve indirme ya da durma tersine
+        // takılı kalıyordu (KDDM-S-016). Durum istenenden farklıysa komutu yeniden gönder; henüz işlenmemişse de
+        // ikinci kez göndermek zararsız.
+        if pausedByUser.contains(item.id) {
+            if state == "active" || state == "waiting" {
+                send("aria2.forcePause", [.string(gid)])
+                return
+            }
+        } else if state == "paused" {
+            send("aria2.unpause", [.string(gid)])
         }
 
         switch state {
@@ -327,7 +335,7 @@ final class Aria2Engine: DownloadEngine {
         case "waiting":
             item.setStatus(.queued)
         case "paused":
-            // Devam komutu henüz işlenmediyse eski "paused" cevabı gelebilir; sırada say.
+            // Devam komutu henüz işlenmediyse (ya da az önce yeniden gönderildiyse) "paused" gelebilir; sırada say.
             item.setStatus(pausedByUser.contains(item.id) ? .paused : .queued)
         case "error":
             if retryWithSingleConnection(item, status: status) { return }

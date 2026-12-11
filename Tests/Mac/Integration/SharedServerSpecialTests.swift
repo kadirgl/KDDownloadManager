@@ -301,4 +301,33 @@ struct SharedServerStressTests {
         #expect(await TestEnvironment.wait(timeout: 60) { second.status == .completed || second.isFailed })
         #expect((try? SharedServer.hash(of: partial)) == (try await SharedServer.expectedHash(size: size, seed: "u")))
     }
+    /// KDDM-S-016: Basışlar arasında hiç beklemeden. aria2 önceki komut işlenirken gelen duraklatma/devamı
+    /// reddediyor ("cannot be paused/unpaused now"); indirme "sırada"da takılı kalıyordu (8 denemede 5–6'sı; CI'da
+    /// 30 ms aralıkla bile). Her turda: çift sayı → tamamlanır ve dosya doğru; tek sayı → gerçekten durur.
+    @Test("Duraklat/devam'a beklemeden art arda basmak (KDDM-S-016)", arguments: 0..<4)
+    func burstPauseResume(round: Int) async throws {
+        let run = UUID().uuidString.prefix(6)
+        let size = 12_000_000
+        let name = "kd-burst-\(run).bin"
+        store.add(links: SharedServer.resolve("{http}/file/\(name)?size=\(size)&seed=b\(round)&rate=1500000"))
+        let item = try #require(store.items.first)
+        #expect(await TestEnvironment.wait(timeout: 20) { item.downloadedBytes > 500_000 })
+
+        // Tek sayı: duraklatılmış kalır ve aria2 gerçekten durur.
+        for _ in 0..<21 { store.togglePause(item) }
+        #expect(item.status == .paused)
+        try await Task.sleep(for: .seconds(2))
+        let bytesThen = item.downloadedBytes
+        try await Task.sleep(for: .seconds(3))
+        #expect(item.status == .paused, "\(item.status)")
+        #expect(item.downloadedBytes == bytesThen, "duraklatılmış görünen indirme arkada sürüyor")
+
+        // 21 kez daha (toplam 42, çift): sonunda iner, takılı kalmaz, dosya doğru.
+        for _ in 0..<21 { store.togglePause(item) }
+        let done = await TestEnvironment.wait(timeout: 60) { item.status == .completed || item.isFailed }
+        #expect(done, "\(item.status), \(item.downloadedBytes) bayt")
+        #expect(item.status == .completed, "\(item.status)")
+        let file = folder.appendingPathComponent(name)
+        #expect((try? SharedServer.hash(of: file)) == (try await SharedServer.expectedHash(size: size, seed: "b\(round)")))
+    }
 }

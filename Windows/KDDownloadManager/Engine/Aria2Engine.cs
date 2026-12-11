@@ -282,7 +282,22 @@ public sealed partial class Aria2Engine : IDownloadEngine
         if (Long(status["completedLength"]) is { } done) item.DownloadedBytes = done;
 
         var state = Str(status["status"]);
-        if (pausedByUser.Contains(item.Id) && state is "active" or "waiting") return;
+        // The user's choice wins. aria2 may have refused the pause or resume: pressed in quick succession it answers
+        // "cannot be paused/unpaused now" while the previous command is still being handled, and the download stayed
+        // stuck the other way round (KDDM-S-016). When the state differs from the choice, send the command again;
+        // sending it twice is harmless if it simply has not been handled yet.
+        if (pausedByUser.Contains(item.Id))
+        {
+            if (state is "active" or "waiting")
+            {
+                Send("aria2.forcePause", gid);
+                return;
+            }
+        }
+        else if (state == "paused")
+        {
+            Send("aria2.unpause", gid);
+        }
 
         switch (state)
         {

@@ -290,6 +290,37 @@ public class SharedServerStressTests(ITestOutputHelper output)
         Assert.True(await TestEnvironment.WaitUntil(() => second.IsCompleted || second.IsFailed, 60));
         Assert.Equal(await SharedServer.ExpectedHash(size, "u"), Hash(partial));
     });
+
+    /// <summary>KDDM-S-016: no wait at all between presses. aria2 refuses a pause/resume that arrives while the previous
+    /// one is still being handled ("cannot be paused/unpaused now"); the download stayed stuck in "queued" (5-6 of 8
+    /// tries on the Mac; on CI even with 30 ms between presses). Each round: 21 presses → really stops; 21 more (42,
+    /// even) → finishes, file intact.</summary>
+    [SharedServerFact]
+    public Task BurstPauseResume() => UiThread.Run(async () =>
+    {
+        const long size = 12_000_000;
+        var store = new DownloadStore(new Aria2Engine(), null);
+        for (var round = 0; round < 3; round++)
+        {
+            var name = $"kd-burst-{Guid.NewGuid().ToString("N")[..6]}.bin";
+            store.AddLinks(SharedServer.Resolve($"{{http}}/file/{name}?size={size}&seed=b{round}&rate=1500000"));
+            var item = store.Items[0];
+            Assert.True(await TestEnvironment.WaitUntil(() => item.DownloadedBytes > 500_000, 20));
+
+            for (var i = 0; i < 21; i++) store.TogglePause(item);
+            Assert.Equal(StatusKind.Paused, item.Status.Kind);
+            await Task.Delay(2000);
+            var bytesThen = item.DownloadedBytes;
+            await Task.Delay(3000);
+            Assert.Equal(StatusKind.Paused, item.Status.Kind);
+            Assert.True(item.DownloadedBytes == bytesThen, $"round {round}: a paused download keeps downloading");
+
+            for (var i = 0; i < 21; i++) store.TogglePause(item);
+            var done = await TestEnvironment.WaitUntil(() => item.IsCompleted || item.IsFailed, 60);
+            Assert.True(done && item.IsCompleted, $"round {round}: {item.Status.Kind} {item.Status.Message}, {item.DownloadedBytes} bytes");
+            Assert.Equal(await SharedServer.ExpectedHash(size, $"b{round}"), Hash(Path.Combine(TestEnvironment.Downloads, name)));
+        }
+    });
 }
 
 /// <summary>QA phase 5: the app is killed (Stop-Process -Force) mid-download; aria2 dies with it (job object). Reopened
