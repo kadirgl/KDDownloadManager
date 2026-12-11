@@ -43,6 +43,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }()
     private var bridge: ExtensionBridge?
     private var statusController: StatusItemController?
+    /// Açılış bitene kadar gelen linkler (magnet, .torrent): önce başka bir kopya açık mı bakılır.
+    private var launchURLs: [URL]? = []
+    /// Açık olan diğer kopya: bu kopya kapanırken gelen linkler de ona gider.
+    private var handOverTarget: NSRunningApplication?
 
     private static var archive: DownloadArchive? {
         #if DEBUG
@@ -64,6 +68,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         SettingsKey.importDevelopmentSettings()
         // Kurulum diskinin içinden açıldıysa önce Uygulamalar'a taşımayı öner; taşınırsa oradaki kopya açılır.
         if ApplicationsMover.offerIfNeeded() { return }
+        if let other = SingleInstance.other {
+            // Liste hiç yüklenmeden linkler açık kopyaya gider, bu kopya kapanır. Açılışın linkleri (Finder'dan açılan
+            // .torrent, tarayıcıdan magnet) bu bildirimden sonra da gelebildiği için kapanmadan kısa bir süre beklenir.
+            handOverTarget = other
+            SingleInstance.handOver(launchURLs ?? [], to: other)
+            launchURLs = nil
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { NSApp.terminate(nil) }
+            return
+        }
         // İlk kurulumda oturum açınca başlat; geçici (AppTranslocation) bir yoldan açıldıysa kayıt o yolu tutardı,
         // kalıcı yerden açılınca yapılır.
         if UserDefaults.standard.bool(forKey: SettingsKey.launchAtLoginPending), LaunchAtLogin.isAvailable,
@@ -76,6 +89,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AppTheme.apply()
         let statusController = StatusItemController(store: store)
         self.statusController = statusController
+        if let urls = launchURLs, !urls.isEmpty { store.open(urls) }
+        launchURLs = nil
         #if DEBUG
         DebugPanel.runIfRequested { statusController.open() }
         DebugSnapshot.runIfRequested()
@@ -120,6 +135,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Finder'dan açılan .torrent dosyaları ve tarayıcılardan gelen magnet: linkleri
     /// (Info.plist'teki dosya türü ve adres şeması kayıtları sayesinde).
     func application(_ application: NSApplication, open urls: [URL]) {
+        if let target = handOverTarget {
+            SingleInstance.handOver(urls, to: target)
+            return
+        }
+        if launchURLs != nil {
+            launchURLs?.append(contentsOf: urls)
+            return
+        }
         store.open(urls)
     }
 }

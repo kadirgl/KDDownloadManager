@@ -171,6 +171,17 @@ struct StoreTests {
         #expect(!item.fileName.contains("/") && !item.fileName.hasPrefix(".") && !item.fileName.isEmpty, "\(item.fileName)")
     }
 
+    /// QA Faz 5: iki kopya aynı listeyi yükleyip birbirinin kaydını siliyordu. Başka bir kopya varsa yeni açılan çekilir;
+    /// paketsiz geliştirme sürümü (testler, swift run) hiç denetlenmez.
+    @Test("Tek kopya: başka kopya açıksa ona bırakılır")
+    func singleInstance() {
+        #expect(SingleInstance.otherCopy(bundleID: "a.b", me: 10, running: [(10, false)]) == nil)
+        #expect(SingleInstance.otherCopy(bundleID: "a.b", me: 10, running: [(10, false), (7, false)]) == 7)
+        #expect(SingleInstance.otherCopy(bundleID: "a.b", me: 10, running: [(10, false), (7, true)]) == nil)
+        #expect(SingleInstance.otherCopy(bundleID: nil, me: 10, running: [(7, false)]) == nil)
+        #expect(SingleInstance.otherCopy(bundleID: "", me: 10, running: [(7, false)]) == nil)
+    }
+
     @Test("Yarım dosya temizliği klasörü ya da klasör dışını silmez")
     func cleanupNeverTouchesFolders() throws {
         let folder = TestEnvironment.scratch()
