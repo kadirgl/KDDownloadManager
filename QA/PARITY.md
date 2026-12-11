@@ -40,6 +40,9 @@
 | P-7 | Uzun liste | `LazyVStack`: yalnızca görünen satırlar | ~~Her indirme için satır (`StackPanel`)~~ → `ItemsRepeater` | **Giderildi** (KDDM-W-006, Faz 6). |
 | P-8 | Boşta CPU | Panel kapalı %0,03; açık %0,1 (Debug) | Kurulu 1.10.9 panel kapalı %0,55, açık %0,36 (VM) | .NET/WinUI taban yükü; uygulama kodu 30 sn'de ~94 ms. Hata sayılmadı; gerçek donanımda ayrıca bakılmalı. |
 | P-9 | Panel kapanınca ekran | Tek `NSHostingView` panel boyunca yaşıyor; kapanınca yalnızca gizleniyor | ~~Her açılışta yeni liste sayfası (odak almış sayfa WinUI'de serbest kalmıyor)~~ → tek sayfa yeniden kullanılıyor | **Giderildi** (KDDM-W-008, Faz 6). Mac'te 12 → 42 aç/kapa: 60 → 61 MB, `leaks` 0. |
+| P-10 | Güncelleme notları | Biçimlendirilmiş (başlık, madde, kalın) | ~~Ham Markdown, 600 karakterde kesik~~ → aynı biçim | **Giderildi** (KDDM-W-009, Faz 7). |
+| P-11 | Güncelleme hata metni | Sistemin dilinde (`localizedDescription`) | ~~.NET İngilizce metni~~ → kendi cümlesi | **Giderildi** (KDDM-W-011, Faz 7). |
+| P-12 | Bildirim altyapısı | `UNUserNotificationCenter` | Windows App SDK kaydı bu derlemede başarısız (`0x8007007E`); tepsi balonu | İkisi de çalışıyor; balona tıklamak Mac gibi biten dosyayı gösteriyor, diğerlerinde paneli açıyor. Kayıt hatasının nedeni (paketlenmemiş, kendi içinde .NET) ayrıca incelenebilir. |
 
 ## Tasarım gereği farklı (hata değil)
 

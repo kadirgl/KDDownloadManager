@@ -38,9 +38,15 @@
 | KDDM-W-006 | P2 | Performans / arayüz | Windows listesi sanal değil: 490 tamamlanan indirmede panel ~0,6 sn donuyor, +120 MB bellek | Windows | Düzeltildi, doğrulandı (Faz 6) |
 | KDDM-W-007 | P2 | Performans / sızıntı | KDDM-W-006 düzeltmesinin gerilemesi: panel açıkken biten her indirme CPU ve bellek bırakıyor (1 saatte CPU 4,3 → 10 sn/dk) | Windows (yalnızca bu dal) | Düzeltildi, doğrulandı (Faz 6) |
 | KDDM-W-008 | **P1** | Performans / sızıntı | Panelin her açılışı liste sayfasını ve satırlarını bellekte bırakıyor; 490 indirmeyle 10 açılışta 183 MB → 1,17 GB | Windows (1.10.x'te var) | Düzeltildi, doğrulandı (Faz 6) |
+| KDDM-S-013 | P2 | Arama / Türkçe | Türkçe sistemde aramada I/ı/İ eşleşmiyor: "install" "INSTALL.TXT"yi, "istanbul" "ISTANBUL"u bulmuyor | Mac + Windows | Düzeltildi, doğrulandı (Faz 7) |
+| KDDM-W-012 | P2 | Erişilebilirlik | Narrator alt sekmeleri (Devam Eden / Tamamlanan) ve hız düğmesini yalnızca "düğme" diye okuyor | Windows | Düzeltildi, doğrulandı (Faz 7) |
+| KDDM-W-009 | P3 | Arayüz / metin | Ayarlar'da güncelleme notları ham Markdown ("## Değişiklikler", "**…**") ve 600 karakterde kesik | Windows | Düzeltildi, doğrulandı (Faz 7) |
+| KDDM-W-010 | P3 | Arayüz / taşma | Uzun hata metni satırda "…" olmadan, harf ortasında kesiliyor | Windows | Düzeltildi, doğrulandı (Faz 7) |
+| KDDM-W-011 | P3 | Hata mesajı | Güncelleme denetimi hatası .NET'in İngilizce, teknik metni ("No such host is known.") | Windows | Düzeltildi, doğrulandı (Faz 7) |
+| KDDM-S-014 | P3 | Dil | Dil değişince listedeki eski hata mesajları eski dilde kalıyor (metin olarak kaydediliyor) | Mac + Windows | Açık (gözlem) |
 | KDDM-S-009 | P3 | Hız sınırı | İndirmeye özel hız sınırı hedefin %6–14 altında kalıyor (hedef ±%10) | Mac + Windows | Açık (gözlem, aria2) |
 
-**Dağılım:** P0: 0 · P1: 4 · P2: 10 · P3: 9. Açık: 2 (KDDM-S-004, KDDM-S-009).
+**Dağılım:** P0: 0 · P1: 4 · P2: 12 · P3: 13. Açık: 3 (KDDM-S-004, KDDM-S-009, KDDM-S-014).
 
 ---
 
@@ -558,6 +564,78 @@
 - **Windows sayaçları (490 satır, 10 indirme):** ayırma ~0,7 MB/sn, gen2 ~2,2 MB, LOH 7,5 MB, GC duraklaması ~0.
 - **Test izolasyonu:** Windows test kopyası açılışta kurulu uygulamanın Başlat menüsü kısayolunu ve oturum açılışı kaydını kendine çeviriyordu. `AppFolders.IsTestCopy` ile test kopyası bunlara dokunmuyor; her ölçümden sonra ikisinin de değişmediği doğrulanıyor.
 - **Ölçüm sırasında:** Mac diski doldu, VMware VM'yi duraklattı. Yer açılınca VM kaldığı yerden sürdü. Uygulama hatası değil.
+
+# Faz 7: arayüz, erişilebilirlik ve sistem
+
+Mac'te her ekran TR/EN × açık/koyu (`KD_SNAPSHOT_DIR`, 12 ekran) çizildi. Windows'ta (VM, Türkçe Windows 11 arm64) liste, tamamlanan, link ekle, ayarlar (4 kaydırma) ve kurulum ekranları TR/EN × açık/koyu, Yüksek Karşıtlık, %100/%150/%200 ölçekte çekildi. Hepsinde izole test kopyası ve tohumlanmış liste kullanıldı.
+
+## KDDM-S-013: Aramada I/ı (Türkçe sistem)
+
+- **Platform:** Mac + Windows. **Önem:** P2. Türkçe sistemdeki her kullanıcı; büyük harfli adlar (INSTALL.TXT, README) aramada çıkmıyor.
+- **Tekrar üretme:** Sistem dili Türkçe; "INSTALL.TXT" tamamlanmış. Aramaya "install" yazınca sonuç yok. "istanbul" → "ISTANBUL.pdf", "ılık" → "ILIK" de yok.
+- **Kök neden:** Arama kültüre duyarlı büyük/küçük harf karşılaştırması yapıyor. tr-TR'de "I"nın küçüğü "ı", "i"nin büyüğü "İ"; .NET `CurrentCultureIgnoreCase` ve Swift `range(of:options:.caseInsensitive, locale:)` bu kuralla "install" ile "INSTALL"ı farklı sayıyor.
+- **Düzeltme:** İki tarafta da hem metin hem sorgu karşılaştırmadan önce I, İ, ı → i katlanıyor (NFC'ye çevrildikten sonra); geri kalanı kültüre duyarlı kalıyor (ş, ğ, aksanlar). Mac `ErrorText`'teki 5 `localizedCaseInsensitiveContains` yerel ayardan bağımsız karşılaştırmaya çevrildi ("PRIVATE VIDEO" tr_TR'de de tanınıyor).
+- **Regresyon testi:** Windows `StoreTests.SearchIgnoresDottedAndDotlessI` (tr-TR ve en-US), Mac `searchIgnoresDottedAndDotlessI` (tr_TR, en_US) ve `ParsingTests.errorRulesIgnoreLocale`. Düzeltmeden önce Windows'ta iki kültür de, Mac'te 5 beklenti başarısız.
+- **Taranıp temiz bulunanlar:** Windows'ta `ToLower`/`ToUpper` çağrıları `Invariant`, `ErrorText` `Ordinal`; başlıklardaki `ToUpper(L.Culture)` bilerek ("BİLDİRİMLER"). Mac'te `lowercased()` yerel ayardan bağımsız; `uppercased(with: AppLanguage.locale)` bilerek.
+
+## KDDM-W-012: Narrator alt sekmeleri ve hız düğmesini adsız okuyor
+
+- **Platform:** Windows. **Önem:** P2. Ekran okuyucu kullanıcısı listenin iki ana sekmesini ve hız sınırı menüsünü bulamıyor.
+- **Tekrar üretme:** UI Automation ağacı (Narrator'ın okuduğu) liste, tamamlanan, ayarlar ve link ekle ekranlarında tarandı: 6 adsız düğme (her liste ekranında 3).
+- **Kök neden:** Düğmelerin içeriği simge + metin panelleri. WinUI yalnızca metin içerikten ad türetiyor; `AutomationProperties.Name` verilmemişti. Kategori çiplerinde verilmişti.
+- **Düzeltme:** "Devam Eden, 2 dosya", "Tamamlanan, 3 dosya", "Toplam indirme hızı 0 B/sn" (Mac VoiceOver etiketleriyle aynı). Seçili sekme ve kategori "Seçili" durumuyla okunuyor (Mac'te `isSelected`).
+- **Regresyon testi:** `Tests/Server/win-uia-names-probe.ps1`. Dört ekranda düğme, onay kutusu, metin kutusu, liste öğesi ve radyo düğmelerinde boş ad arar. Düzeltmeden önce: 6 adsız, **FAIL**. Düzeltme: 82 denetim, **PASS**.
+- **Mac:** Statik tarama: simgeli tüm düğmelerde `accessibilityLabel` ya da `help` var; satır ve sekme etiketleri birleştirilmiş.
+
+## KDDM-W-009: Güncelleme notları ham Markdown
+
+- **Platform:** Windows. **Önem:** P3.
+- **Tekrar üretme:** `KD_UPDATE_API` ile yeni sürüm bulunmuş Ayarlar ekranı: "## Değişiklikler", "**WhatsApp Web…**", "- " satırları ve "---" sonrası kurulum açıklaması olduğu gibi, 600 karakterde kesik.
+- **Düzeltme:** Mac'teki `displayNotes` gibi: "---" sonrası atılıyor, başlık ve `**…**` kalın, maddeler "•". Uzun not 120 px'lik kaydırılabilir kutuda, seçilebilir. Ekran görüntüsüyle doğrulandı.
+- **Regresyon testi:** `LogicTests.ReleaseNotesForDisplay`.
+- **Not (içerik, hata değil):** GitHub sürüm notları Türkçe; İngilizce arayüzde de Türkçe görünüyor.
+
+## KDDM-W-010: Uzun hata metni "…" olmadan kesiliyor
+
+- **Platform:** Windows. **Önem:** P3.
+- **Tekrar üretme:** Başarısız indirme, hata "Sunucu bulunamadı; internet bağlantınızı kontrol edin": satırda "kontrol e" yarım harfle kesiliyor, tamamını görmenin yolu yok.
+- **Kök neden:** Hata metni yatay `StackPanel`'de sınırsız genişlik alıyordu; kesme hiç devreye girmiyordu.
+- **Düzeltme:** Metin kalan genişliği alan sütunda; sonu "…", tamamı araç ipucunda (Mac: `lineLimit(1)` + `help`). TR/EN, açık/koyu, Yüksek Karşıtlık ve %100/%150/%200'de ekran görüntüsüyle doğrulandı.
+
+## KDDM-W-011: Güncelleme hatası İngilizce .NET metni
+
+- **Platform:** Windows. **Önem:** P3.
+- **Tekrar üretme:** Ağ yokken "Şimdi denetle": "No such host is known. (api.github.com:443)". Zaman aşımında "The request was canceled due to the configured HttpClient.Timeout of 30 seconds elapsing.", yakalayıcı ağ sayfasında "'<' is an invalid start of a value…".
+- **Düzeltme:** `AppUpdater.Describe`: bağlantı yok, yanıt yok, okunamayan yanıt ve dolu disk için anlaşılır Türkçe/İngilizce cümle; güncelleyicinin kendi mesajları olduğu gibi.
+- **Regresyon testi:** `LogicTests.UpdateErrorsAreReadable` (gerçek reddedilen bağlantı dahil).
+- **Mac:** `localizedDescription` (URLSession hataları) sistemin dilinde ve kullanıcıya yönelik; düzeltme gerekmedi.
+- **Diğer kullanıcıya görünen hata yolları tarandı:** indirme hataları iki platformda `ErrorText` eşlemesinden geçiyor (Faz 3, KDDM-S-005); link denetimi ağ hatalarını kendi cümleleriyle veriyor. "Ayarlanamadı: …" (oturum açılışı, torrent varsayılanı) sistemin hata metnini ekliyor; bu yollar yalnızca kayıt defteri/sistem izni sorununda çıkıyor, değiştirilmedi.
+
+## KDDM-S-014 (AÇIK, gözlem): Eski hata mesajları eski dilde kalıyor
+
+- **Platform:** Mac + Windows, aynı davranış. **Önem:** P3.
+- **Durum:** Hata, listeye çevrilmiş metin olarak kaydediliyor (`error`). Dil Türkçe → İngilizce değişince önceki başarısız satırlar Türkçe kalıyor. "Tekrar dene" yeni metni yeni dilde üretiyor.
+- **Neden düzeltilmedi:** Hata kodunu saklayıp gösterirken çevirmek liste biçimini (iki platformun ortak dosyası) değiştirir. Karar gerekiyor; önerim: ertelemek.
+
+## Faz 7: doğrulananlar
+
+| Konu | Mac | Windows |
+| --- | --- | --- |
+| Eksik çeviri | `strings.sh check`: yok | `strings.py`: 346 metnin hepsi çevrili |
+| TR/EN taşma | 12 ekran × 2 dil × 2 tema: taşma yok | 7 ekran + kurulum × 2 dil × 2 tema: W-010 dışında yok. Uzun düğme metinleri ("Open in Chrome Web Store", "Bununla aç") sığıyor |
+| Açık/koyu tema | Okunur, kontrast yeterli | Okunur; sistem temasını izliyor |
+| Yüksek Karşıtlık | — | Açıkken panel sarı çerçeveli siyah zemin; tüm metinler ve düğmeler okunur, ilerleme çubukları görünür |
+| Ölçek | Retina (2×) | %200 (VM varsayılanı), %150 ve %100 ayrı ayrı: düzen ve panel boyutu doğru (460×680 → 690×1020 → 920×1360). Ölçek sonra %200'e döndürüldü |
+| Ekran okuyucu | VoiceOver etiketleri statik tarandı (simgeli düğmelerin hepsinde etiket) | UIA taraması: W-012 sonrası 82 denetimin hepsinde ad |
+| Bildirim kapalı / izin yok | Kod incelemesi: izin reddedilirse `UNUserNotificationCenter.add` sessizce düşüyor, indirme akışı bildirimi beklemiyor (çalıştırılmadı: gerçek uygulamanın izin ayarına dokunulmadı) | Bildirimler kapatılmışken (`ToastEnabled=0`) indirme ekleme/başarısızlık akışı sorunsuz, çökme yok; açıkken "İndirme eklendi" bildirimi görüldü. Not: bu derlemede Windows App SDK kaydı `0x8007007E` ile başarısız, tepsi balonu kullanılıyor (beklenen yol, günlükte) |
+| Rahatsız Etmeyin | Kod incelemesi: uygulama odak durumuna bakmıyor, bildirimi sistem bekletiyor | Aynı (kapalı bildirim testi bu yolu da kapsıyor) |
+| Birden çok ekran | Panel tıklanan menü çubuğunun ekranına, `visibleFrame` içine yerleşiyor | Panel simgenin (yoksa imlecin) olduğu ekranın çalışma alanına, o ekranın DPI'sıyla; görev çubuğu üst/sol/sağ/alt hesaba katılıyor (kod incelemesi; VM'de tek ekran) |
+| Simge gizlenince | Menü çubuğu doluysa: Spotlight/Finder'dan yeniden açmak paneli gösteriyor (`applicationShouldHandleReopen`), panel ekrana sıkıştırılıyor | VM'de simge görünür alanda; taşma alanına taşınması (Windows ayarı) çalıştırılmadı, simge kaydı aynı olduğu için fark beklenmiyor |
+| Explorer yeniden başlayınca | — | `explorer.exe` öldürüldü, yeniden başladı: tepsi simgesi geri geldi (`TaskbarCreated`), uygulama çalışmayı sürdürdü |
+| İlerleme halkası | Çalışan, boyutu bilinen indirmelerin bayt toplamı, 36 adım; hata varsa kırmızı nokta | Aynı hesap (eşlik) |
+| Windows 10 / 11 | — | Panel arka planı `DesktopAcrylicBackdrop` (Windows 10 1809+ destekli); Mica kullanılmıyor, alt sürümde fark beklenmiyor. Windows 10 VM'si olmadığı için çalıştırılmadı |
+| Liquid Glass | Ekran görüntülerinde cam yüzeyler açık/koyuda doğru | — |
+
 
 ---
 
