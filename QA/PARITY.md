@@ -1,0 +1,42 @@
+# Mac ↔ Windows tutarlılığı (Parity)
+
+**Kaynak:** Faz 2–3 sonunda iki platformda aynı testlerle ölçüldü:
+- ortak birim testleri;
+- `Tests/Server/scenarios.json`;
+- `SharedServerSpecialTests`.
+
+**Ölçüm ortamı:**
+- Windows: VM, Windows 11 ARM64 yerel.
+- Mac: macOS 27.2.1, Apple Silicon.
+
+## Aynı davranan (doğrulandı)
+
+| Konu | Sonuç |
+| --- | --- |
+| 28 HTTP senaryosu (Range, chunked, yönlendirme, durum kodları, kopan bağlantı, Content-Disposition, TLS) | İki platformda aynı sonuç ve aynı Türkçe mesaj |
+| Hata metinleri | Aynı metinler; Windows `L.T`, Mac `String(localized:)`. Her metnin İngilizcesi var (testle denetleniyor). |
+| Aynı adlı dosya | İkisi de `ad.1.uzantı` (KDDM-S-006 düzeltmesinden sonra) |
+| Silinen yarım dosya | İkisi de "İndirilen dosya bulunamadı…" (KDDM-S-007) |
+| Karantina / Mark of the Web | İkisi de işaretliyor (KDDM-S-008) |
+| Yetim süreç | İkisinde de iptal ve çökme sonrası yt-dlp / aria2c / ffmpeg kalmıyor |
+| Köprüye 10 eşzamanlı istek | İkisi de kayıpsız |
+| Takılan sunucu | İkisi de 60 sn'de fark ediyor |
+| Dosya adında yön / sıfır genişlikli işaretler | İkisi de temizliyor (KDDM-W-002 ile Windows Mac'e uyduruldu) |
+| Listeden kaldırılmış indirmeye gelen duraklat/devam | İkisi de yok sayıyor (KDDM-S-002) |
+
+## Farklı davranan
+
+| # | Konu | Mac | Windows | Değerlendirme |
+| --- | --- | --- | --- | --- |
+| P-1 | "Farklı kaydet" ile seçilen klasör yazılamıyor | Seçimi sessizce yok sayıp indirme klasörüne kaydediyor (`browserSaveLocation`) | "Dosya diske yazılamadı (klasör izni ya da disk sorunu)" hatası | **Karar gerekiyor.** Mac'te dosya kaybolmuyor ama kullanıcı nereye indiğini bilmiyor. Windows'ta kullanıcı haberdar ama indirme yok. Öneri: Windows gibi açık mesaj, ya da Mac gibi yedek klasör + "seçilen klasöre yazılamadı, İndirilenler'e kaydedildi" bildirimi; iki platformda aynısı. |
+| P-2 | Kısa gövde / istenmemiş gzip | 0 sn'de düşüyor | `short-body` 115 sn yeniden deneyip düşüyor | Küçük fark. Sonuç ve mesaj aynı. aria2'nin iki platformdaki hata kodu farkından geliyor olabilir. |
+| P-3 | aria2 kontrol dosyası kayıt aralığı | Belirtilmemiş (aria2 varsayılanı 60 sn) | `--auto-save-interval=10` | Çökmeden sonra kaldığı yerden devam ederken Mac'te en fazla 60 sn'lik ilerleme kaybolabilir. Faz 5/7'de çökme testinde ölçülecek. |
+| P-4 | aria2 mimarisi | Yerel arm64 | ARM64 pakette `aria2c.exe` ve `qjs.exe` **x64** (emülasyon); yt-dlp ve ffmpeg ARM64 | Çalışıyor. Performans ve pil etkisi Faz 6'da ölçülecek. |
+| P-5 | Hız sınırı sapması (1 MiB/sn) | −6 … −10 % | −10 … −14 % | İkisi de aria2 kaynaklı (KDDM-S-009). |
+| P-6 | Büyük dosyanın diskte kapladığı yer | APFS: 10 GiB için birkaç saniyede ~3–4 GB | NTFS: 4 GiB için birkaç saniyede 2,7 GB | Dosya sistemi farkı; veri kaybı yok. |
+
+## Tasarım gereği farklı (hata değil)
+
+- **Dosya adı sınırı:** Mac 200 bayt (UTF-8), Windows 150 karakter (MAX_PATH payı).
+- **Rezerve aygıt adları:** CON, COM1… yalnızca Windows'ta.
+- **Sondaki nokta / boşluk:** Yalnızca Windows'ta atılıyor; Windows bunları sessizce düşürüyor.

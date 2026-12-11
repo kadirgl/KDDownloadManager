@@ -50,6 +50,8 @@ Tests/
 │       ├── HLSProtectionTests    gerçek yt-dlp + ffmpeg (+ aria2c): AES-128 ve ".jpg"/".html"/uzantısız parçalar,
 │       │                         yalnızca Referer + Origin'le veren sunucu, DRM'li listeler (SAMPLE-AES, Widevine,
 │       │                         FairPlay) "DRM ile korunuyor" diye düşer
+│       ├── SharedServerTests     ortak test sunucusu senaryoları (Tests/Server; KD_TEST_SERVER yoksa atlanır)
+│       ├── SharedServerSpecialTests  değişen içerik, takılan sunucu, büyük dosya, hız sınırı, ad çakışması, disk dolu
 │       ├── UpdaterTests          GitHub sürüm bilgisi, imzası tutmayan paketin reddi
 │       └── ConsistencyTests      eklenti kimliği = manifest anahtarı; Mac, Windows ve eklenti aynı değerlerde
 ├── Windows/                      dotnet test · xUnit · Mac'te de çalışır
@@ -124,6 +126,46 @@ dotnet test Tests/Windows --filter FullyQualifiedName~BridgeTests
   paketlenen `yt-dlp.exe` ve `ffmpeg.exe` PATH'te olmalı (`scripts/release-windows.sh` `Windows\dist\tools-arm64` ile
   onun `yt-dlp` ve `ffmpeg` alt klasörlerini ekler), yoksa test başarısız olur.
 - Eklenti testleri için Node.js 18 ya da sonrası.
+
+## Ortak test sunucusu (QA)
+
+`Tests/Server/kdtest_server.py` iki uygulamanın da aynı senaryoları koştuğu yerel sunucudur. Yalnızca Python standart
+kitaplığını kullanır; sertifikaları açılışta `openssl` ile geçici bir klasöre üretir.
+
+- **Senaryolar:** Range var/yok, chunked, yönlendirmeler ve döngü, HTTP→HTTPS, 403/404/416/429/500/503, ortada kopan
+  bağlantı, yavaş ve takılan sunucu, değişen içerik, Content-Disposition çeşitleri, istenmemiş gzip, kısa gövde,
+  0 bayt, 10 GiB. Ayrıca kendinden imzalı ve süresi dolmuş sertifikalı HTTPS portları.
+- **Senaryo listesi:** `Tests/Server/scenarios.json`. Mac'te `SharedServerTests.swift`, Windows'ta
+  `SharedServerTests.cs` okur.
+- **Adım adım senaryolar:** `SharedServerSpecialTests` (iki platform).
+- **Ortam değişkeni:** Testler `KD_TEST_SERVER` yoksa atlanır.
+
+Mac'te:
+
+```bash
+python3 Tests/Server/kdtest_server.py --port 47700
+```
+
+```bash
+KD_TEST_SERVER=http://127.0.0.1:47700 swift test --filter SharedServer
+```
+
+Windows sanal makinesi için sunucu VMware ağ adresinde açılır, testler o adresle koşulur:
+
+```bash
+python3 Tests/Server/kdtest_server.py --host 192.168.206.1 --port 47700
+```
+
+```bash
+Windows/scripts/vm-sync.sh '$env:KD_TEST_SERVER="http://192.168.206.1:47700"; Set-Location Tests\Windows; dotnet test'
+```
+
+- **Sonuç kaydı:** `KD_TEST_RESULTS=<dosya>` her senaryonun sonucunu (durum, süre, mesaj, SHA-256 tuttu mu) JSON satırı
+  olarak yazar.
+- **Disk dolu testi:** `KD_TEST_FULL_VOLUME=<küçük bir birim>` ile çalışır (Mac).
+- **Yetim süreç denetimi (VM):** `Tests/Server/win-orphan-probe.ps1` iptalde ve çökmede yt-dlp / aria2c / ffmpeg
+  süreçlerinin kalıp kalmadığını denetler.
+- **Sunucuyu kapatın:** Testler bitince sunucuyu durdurun.
 
 ## Yeni test eklerken
 
