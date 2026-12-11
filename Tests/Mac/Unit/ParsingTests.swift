@@ -143,6 +143,17 @@ struct ErrorTextTests {
         #expect(ErrorText.aria2(code: nil, message: nil, remaining: nil) == "İndirme başarısız")
     }
 
+    /// QA Faz 7, KDDM-S-013: kurallar sistemin diline göre eşleşiyordu; Türkçe dilde "I" küçülünce "ı" olduğundan
+    /// büyük harfli bir hata kurala uymuyordu. Eşleşme artık dilden bağımsız.
+    @Test("Hata kuralları sistemin diline bakmadan büyük/küçük harf duyarsız")
+    func errorRulesIgnoreLocale() {
+        // Sorunun kendisi: Türkçe kurallarla "PRIVATE VIDEO" "Private video"yu içermiyor.
+        #expect("PRIVATE VIDEO".range(of: "Private video", options: .caseInsensitive, locale: Locale(identifier: "tr_TR")) == nil)
+        #expect(ErrorText.has("ERROR: [youtube] x: PRIVATE VIDEO", "Private video"))
+        #expect(ErrorText.has("NO SPACE LEFT ON DEVICE", "No space left"))
+        #expect(ErrorText.ytDlp("ERROR: [youtube] x: PRIVATE VIDEO. SIGN IN", exitCode: 1) == "Video gizli; yalnızca sahibi izleyebilir")
+    }
+
     @Test("yt-dlp hataları", arguments: [
         ("ERROR: [youtube] x: Private video. Sign in", "Video gizli; yalnızca sahibi izleyebilir"),
         ("ERROR: Unsupported URL: https://a", "Bu sayfada indirilebilir video bulunamadı"),

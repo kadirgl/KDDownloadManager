@@ -319,6 +319,24 @@ struct StoreTests {
         #expect(store.visibleItems.map(\.fileName) == ["b-film.mp4"])
     }
 
+    /// QA Faz 7, KDDM-S-013: Türkçe sistemde "install" "INSTALL.TXT"yi bulmuyordu (Türkçe büyük/küçük harf: I ↔ ı),
+    /// İngilizcede "istanbul" "İstanbul.pdf"yi bulmuyordu. Arama I, İ, ı ve i'yi aynı harf sayıyor.
+    @Test("Arama noktalı/noktasız i'yi ayırmaz (Türkçe ve İngilizce dil ayarında)", arguments: ["tr_TR", "en_US"])
+    func searchIgnoresDottedAndDotlessI(locale: String) {
+        let locale = Locale(identifier: locale)
+        func found(_ query: String) -> [String] {
+            ["INSTALL.TXT", "İstanbul.pdf", "Ilık.mp3", "rapor.pdf"].filter { DownloadStore.matchesSearch($0, query, locale: locale) }
+        }
+        #expect(found("install") == ["INSTALL.TXT"])
+        #expect(found("İNSTALL") == ["INSTALL.TXT"])
+        #expect(found("istanbul") == ["İstanbul.pdf"])
+        #expect(found("ISTANBUL") == ["İstanbul.pdf"])
+        #expect(found("ılık") == ["Ilık.mp3"])
+        #expect(found("ilik") == ["Ilık.mp3"])
+        #expect(found("RAPOR") == ["rapor.pdf"])
+        #expect(found("xyz").isEmpty)
+    }
+
     @Test("Aynı adresten önceki indirme bulunur")
     func existing() {
         store.add(links: "https://a.example/var.zip")

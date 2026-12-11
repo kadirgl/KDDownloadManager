@@ -179,6 +179,42 @@ public class StoreTests
         Assert.Equal(["a-rapor.pdf"], store.VisibleItems.Select(i => i.FileName));
     }
 
+    /// <summary>QA phase 7, KDDM-S-013: on a Turkish system "install" did not find "INSTALL.TXT" (Turkish casing: I ↔ ı),
+    /// on an English one "istanbul" did not find "İstanbul.pdf". The search treats I, İ, ı and i as the same letter.</summary>
+    [Theory]
+    [InlineData("tr-TR")]
+    [InlineData("en-US")]
+    public void SearchIgnoresDottedAndDotlessI(string culture)
+    {
+        var previous = System.Globalization.CultureInfo.CurrentCulture;
+        System.Globalization.CultureInfo.CurrentCulture = new System.Globalization.CultureInfo(culture);
+        try
+        {
+            store.AddLinks("https://a.example/1.txt\nhttps://a.example/2.pdf\nhttps://a.example/3.mp3\nhttps://a.example/4.pdf");
+            var names = new[] { "INSTALL.TXT", "İstanbul.pdf", "Ilık.mp3", "rapor.pdf" };
+            for (var n = 0; n < names.Length; n++)
+            {
+                store.Items[n].FileName = names[n];
+                store.Items[n].SetStatus(DownloadStatus.Completed);
+            }
+            store.Tab = ListTab.Completed;
+            string[] Found(string query)
+            {
+                store.SearchText = query;
+                return store.VisibleItems.Select(i => i.FileName).ToArray();
+            }
+            Assert.Equal(["INSTALL.TXT"], Found("install"));
+            Assert.Equal(["INSTALL.TXT"], Found("İNSTALL"));
+            Assert.Equal(["İstanbul.pdf"], Found("istanbul"));
+            Assert.Equal(["İstanbul.pdf"], Found("ISTANBUL"));
+            Assert.Equal(["Ilık.mp3"], Found("ılık"));
+            Assert.Equal(["Ilık.mp3"], Found("ilik"));
+            Assert.Equal(["rapor.pdf"], Found("RAPOR"));
+            Assert.Empty(Found("xyz"));
+        }
+        finally { System.Globalization.CultureInfo.CurrentCulture = previous; }
+    }
+
     [Fact]
     public void WebPageInsteadOfFile()
     {

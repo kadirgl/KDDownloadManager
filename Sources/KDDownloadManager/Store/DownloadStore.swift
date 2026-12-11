@@ -440,12 +440,24 @@ final class DownloadStore {
         save()
     }
 
+    /// Tamamlananlar araması: büyük/küçük harf ve aksan duyarsız (localizedStandardContains gibi), ayrıca I, İ, ı ve i
+    /// aynı harf sayılıyor. Yalnızca sistemin diline göre karşılaştırınca Türkçe sistemde "install" "INSTALL.TXT"yi
+    /// (I ↔ ı), İngilizcede "istanbul" "İstanbul.pdf"yi bulmuyordu (QA Faz 7, KDDM-S-013).
+    nonisolated static func matchesSearch(_ text: String, _ query: String, locale: Locale = .current) -> Bool {
+        foldI(text).range(of: foldI(query), options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: locale) != nil
+    }
+
+    /// Birleşik biçim (Mac dosya adlarında "İ", I + birleşen nokta olabilir), sonra her tür i → "i".
+    private nonisolated static func foldI(_ text: String) -> String {
+        String(text.precomposedStringWithCanonicalMapping.map { $0 == "I" || $0 == "İ" || $0 == "ı" ? "i" : $0 })
+    }
+
     var visibleItems: [DownloadItem] {
         let filtered = items.filter { tab.includes($0.status) && (category == .all || $0.category == category) }
         guard tab == .completed else { return filtered }
         let query = searchText.trimmingCharacters(in: .whitespaces)
         let found = query.isEmpty ? filtered : filtered.filter {
-            $0.fileName.localizedStandardContains(query) || (URL(string: $0.url)?.host() ?? "").localizedStandardContains(query)
+            Self.matchesSearch($0.fileName, query) || Self.matchesSearch(URL(string: $0.url)?.host() ?? "", query)
         }
         switch completedSort {
         // Liste en yeni eklenen başta tutuluyor; bitiş anı bilinmeyenler o sırada kalır.

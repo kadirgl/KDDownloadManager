@@ -327,6 +327,25 @@ public sealed class DownloadStore : INotifyPropertyChanged
         catch { return false; }
     }
 
+    /// <summary>
+    /// Search of the Completed list: case-insensitive, and I, İ, ı and i count as the same letter. With the system's
+    /// casing alone a Turkish system did not find "INSTALL.TXT" for "install" (I ↔ ı) and an English one did not find
+    /// "İstanbul.pdf" for "istanbul" (QA phase 7, KDDM-S-013).
+    /// </summary>
+    public static bool MatchesSearch(string text, string query) =>
+        FoldI(text).Contains(FoldI(query), StringComparison.CurrentCultureIgnoreCase);
+
+    /// <summary>Composed form (a name from a Mac may carry "İ" as I + combining dot), then every kind of i as "i".</summary>
+    static string FoldI(string text)
+    {
+        var composed = text.Normalize(System.Text.NormalizationForm.FormC);
+        return string.Create(composed.Length, composed, (span, source) =>
+        {
+            for (var n = 0; n < source.Length; n++)
+                span[n] = source[n] is 'I' or 'İ' or 'ı' ? 'i' : source[n];
+        });
+    }
+
     public List<DownloadItem> VisibleItems
     {
         get
@@ -335,8 +354,7 @@ public sealed class DownloadStore : INotifyPropertyChanged
             if (Tab != ListTab.Completed) return filtered;
             var query = SearchText.Trim();
             var found = query.Length == 0 ? filtered : filtered.Where(i =>
-                i.FileName.Contains(query, StringComparison.CurrentCultureIgnoreCase)
-                || (DownloadSources.Host(i.Url) ?? "").Contains(query, StringComparison.CurrentCultureIgnoreCase)).ToList();
+                MatchesSearch(i.FileName, query) || MatchesSearch(DownloadSources.Host(i.Url) ?? "", query)).ToList();
             return CompletedSort switch
             {
                 CompletedSort.Name => found.OrderBy(i => i.FileName, StringComparer.Create(L.Culture, true)).ToList(),

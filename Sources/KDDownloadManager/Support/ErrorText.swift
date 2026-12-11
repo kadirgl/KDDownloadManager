@@ -3,11 +3,18 @@ import Foundation
 /// aria2 ve yt-dlp'nin İngilizce hata metinlerini satırda ve bildirimde gösterilecek Türkçe, kısa
 /// açıklamalara çevirir. Tanınmayan hata olduğu gibi gösterilir (bilgi kaybolmasın).
 enum ErrorText {
+    /// aria2 ve yt-dlp'nin metinleri İngilizce: büyük/küçük harf, sistemin diline bakılmadan yok sayılır.
+    /// Önceden localizedCaseInsensitiveContains'ti; Türkçe dilli sistemde "I" ↔ "ı" eşleştiği için ör. "PRIVATE VIDEO"
+    /// "Private video" kuralına uymuyordu (QA Faz 7, KDDM-S-013; Windows zaten OrdinalIgnoreCase).
+    static func has(_ message: String, _ needle: String) -> Bool {
+        message.range(of: needle, options: .caseInsensitive) != nil
+    }
+
     /// aria2'nin hata kodu (https://aria2.github.io/manual/en/html/aria2c.html#exit-status) ve metni.
     static func aria2(code: String?, message: String?, remaining: Int64?) -> String {
         let message = message ?? ""
-        if code == "9" || message.localizedCaseInsensitiveContains("No space left")
-            || message.localizedCaseInsensitiveContains("not enough disk space") {
+        if code == "9" || has(message, "No space left")
+            || has(message, "not enough disk space") {
             return diskFull(remaining: remaining)
         }
         if isCertificateError(message) {
@@ -41,7 +48,7 @@ enum ErrorText {
     /// TLS doğrulaması başarısız (kendinden imzalı, süresi dolmuş, güvenilmeyen sertifika). Beklemekle düzelmez;
     /// yeniden denenmez. aria2 macOS'ta "Invalid certificate chain", Windows'ta "SSL/TLS handshake failure: … (80090325)".
     static func isCertificateError(_ message: String) -> Bool {
-        message.contains("SSL/TLS handshake") || message.localizedCaseInsensitiveContains("certificate")
+        message.contains("SSL/TLS handshake") || has(message, "certificate")
     }
 
     /// yt-dlp'nin son "ERROR:" satırı.
@@ -74,11 +81,11 @@ enum ErrorText {
         ]
         // Sunucu cevap verip reddettiyse ("Unable to download webpage: HTTP Error 403") bağlantı sorunu değil; kod
         // gösterilir (Referer/Origin isteyen akış sunucuları böyle reddediyor).
-        if !message.localizedCaseInsensitiveContains("DRM protected"), message.contains("HTTP Error"),
+        if !has(message, "DRM protected"), message.contains("HTTP Error"),
            let status = httpStatus(in: message) {
             return http(status)
         }
-        for rule in rules where rule.needles.contains(where: { message.localizedCaseInsensitiveContains($0) }) {
+        for rule in rules where rule.needles.contains(where: { has(message, $0) }) {
             return rule.text
         }
         if let status = httpStatus(in: message) {
