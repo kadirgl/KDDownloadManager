@@ -222,6 +222,39 @@ struct RoutingShareTests {
         #expect(RoutingEngine.shares(of: 900, caps: []) == [])
     }
 
+    /// QA Faz 2: yönlendirme motorunun kapsamı %21'di; hangi linkin hangi motora gittiği ve genel sınırın paylaşımı.
+    @Test("Video yt-dlp'ye, diğerleri aria2'ye; genel sınır inenler arasında paylaşılır")
+    func routingAndSharing() {
+        let files = RecordingEngine()
+        let videos = RecordingEngine()
+        let routing = RoutingEngine(files: files, videos: videos)
+        let zip = DownloadItem(url: "https://a.example/a.zip")
+        let iso = DownloadItem(url: "https://a.example/b.iso")
+        let clip = DownloadItem(url: "https://www.youtube.com/watch?v=abc")
+        [zip, iso, clip].forEach(routing.start)
+        #expect(files.calls == [.start(zip.id), .start(iso.id)])
+        #expect(videos.calls == [.start(clip.id)])
+
+        // 900: her inene 300; aria2 kendi ikisinin toplamını, yt-dlp süreci kendi payını alır.
+        routing.setGlobalSpeedLimit(900)
+        #expect(files.calls.last == .globalLimit(600))
+        #expect(videos.calls.last == .globalLimit(300))
+
+        // Duraklatılan pay dışında kalır, kalan bütçe diğerlerine.
+        routing.pause(iso)
+        #expect(files.calls.last == .pause(iso.id))
+        routing.setSpeedLimit(nil, for: zip)
+        #expect(files.calls.last == .globalLimit(450))
+        #expect(videos.calls.last == .globalLimit(450))
+
+        // Sınır kalkınca iki motor da sınırsız.
+        routing.setGlobalSpeedLimit(nil)
+        #expect(files.calls.last == .globalLimit(nil))
+        #expect(videos.calls.last == .globalLimit(nil))
+        routing.cancel(clip)
+        #expect(videos.calls.last == .cancel(clip.id))
+    }
+
     @Test("Toplam bütçe aşılmaz", arguments: [[nil, 50, 5_000, nil] as [Int64?], [1, 1, 1], [nil]])
     func neverExceeds(caps: [Int64?]) {
         let result = RoutingEngine.shares(of: 10_000, caps: caps)

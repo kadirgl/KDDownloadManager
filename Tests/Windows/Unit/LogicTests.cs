@@ -325,6 +325,40 @@ public class FormatTests
         Assert.Empty(RoutingEngine.Shares(900, []));
     }
 
+    /// <summary>QA phase 2: routing had 24% coverage; which link goes to which engine and how the overall limit is
+    /// shared.</summary>
+    [Fact]
+    public void RoutingAndSharing()
+    {
+        var files = new RecordingEngine();
+        var videos = new RecordingEngine();
+        var routing = new RoutingEngine(files, videos);
+        var zip = new DownloadItem("https://a.example/a.zip");
+        var iso = new DownloadItem("https://a.example/b.iso");
+        var clip = new DownloadItem("https://www.youtube.com/watch?v=abc");
+        foreach (var item in new[] { zip, iso, clip }) routing.Start(item);
+        Assert.Equal(["start:" + zip.Id, "start:" + iso.Id], files.Calls);
+        Assert.Equal(["start:" + clip.Id], videos.Calls);
+
+        // 900: 300 each; aria2 gets the sum of its two, the yt-dlp process its own share.
+        routing.SetGlobalSpeedLimit(900);
+        Assert.Equal("global:600", files.Calls[^1]);
+        Assert.Equal("global:300", videos.Calls[^1]);
+
+        // A paused download drops out; its budget goes to the others.
+        routing.Pause(iso);
+        Assert.Equal("pause:" + iso.Id, files.Calls[^1]);
+        routing.SetSpeedLimit(null, zip);
+        Assert.Equal("global:450", files.Calls[^1]);
+        Assert.Equal("global:450", videos.Calls[^1]);
+
+        routing.SetGlobalSpeedLimit(null);
+        Assert.Equal("global:", files.Calls[^1]);
+        Assert.Equal("global:", videos.Calls[^1]);
+        routing.Cancel(clip);
+        Assert.Equal("cancel:" + clip.Id, videos.Calls[^1]);
+    }
+
     [Fact]
     public void YtDlpFormatArguments()
     {
