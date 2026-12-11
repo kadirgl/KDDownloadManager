@@ -91,14 +91,17 @@ foreach ($count in @($Rows -split "," | ForEach-Object { [int]$_ })) {
         if (-not $env:DOTNET_ROOT) { $env:DOTNET_ROOT = Split-Path (Get-Command dotnet).Source }
         function Add([string]$url) { $json = @{ links = @(@{ url = $url }) } | ConvertTo-Json -Depth 4
             Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:47698/add" -Headers $origin -ContentType "application/json" -Body $json | Out-Null }
-        function Dump([string]$name) { if ($Gcdump) { & $Gcdump collect -p $proc.Id -o (Join-Path $run "$name.gcdump") | Out-Null } }
+        # dotnet-gcdump writes a warning to stderr on .NET 10 (lossy buffering): not an error here.
+        function Dump([string]$name) { if ($Gcdump) { $ErrorActionPreference = "Continue"
+            & $Gcdump collect -p $proc.Id -o (Join-Path $run "$name.gcdump") 2>&1 | Out-Null } }
         Add "$Server/slow/kd-hour.bin?size=600000000&seed=h&rate=20000"
         "--- $Minutes minutes, $count completed rows at start; minute ws_mb private_mb app_cpu_s items"
         for ($m = 0; $m -le $Minutes; $m++) {
             if ($m % 2 -eq 1) { Add "$Server/file/kd-small-$m.bin?size=5000000&seed=s$m" }
             if ($m -eq 2) { Dump "start" }
             $proc.Refresh()
-            $items = @(Get-Content (Join-Path $run "downloads.json") -Raw | ConvertFrom-Json).Count
+            # Windows PowerShell 5.1 hands a JSON array down the pipeline as one object: count it directly.
+            $items = (Get-Content (Join-Path $run "downloads.json") -Raw | ConvertFrom-Json).Count
             "{0} {1:0.0} {2:0.0} {3:0.00} {4}" -f $m, ($proc.WorkingSet64 / 1MB), ($proc.PrivateMemorySize64 / 1MB), (Cpu $proc), $items
             if ($m -lt $Minutes) { Start-Sleep 60 }
         }
@@ -107,7 +110,8 @@ foreach ($count in @($Rows -split "," | ForEach-Object { [int]$_ })) {
         if ($Gcdump) {
             foreach ($name in @("start", "end")) {
                 "    heap $name (top 12 types by size):"
-                & $Gcdump report (Join-Path $run "$name.gcdump") 2>&1 | Select-Object -Skip 1 -First 13 | ForEach-Object { "      $_" }
+                $ErrorActionPreference = "Continue"
+                & $Gcdump report (Join-Path $run "$name.gcdump") 2>&1 | Select-Object -First 16 | ForEach-Object { "      $_" }
             }
         }
         StopAll

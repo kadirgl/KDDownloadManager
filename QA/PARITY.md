@@ -34,9 +34,12 @@
 | P-1 | "Farklı kaydet" ile seçilen klasör yazılamıyor | Seçimi sessizce yok sayıp indirme klasörüne kaydediyor (`browserSaveLocation`) | "Dosya diske yazılamadı (klasör izni ya da disk sorunu)" hatası | **Karar gerekiyor.** Mac'te dosya kaybolmuyor ama kullanıcı nereye indiğini bilmiyor. Windows'ta kullanıcı haberdar ama indirme yok. Öneri: Windows gibi açık mesaj, ya da Mac gibi yedek klasör + "seçilen klasöre yazılamadı, İndirilenler'e kaydedildi" bildirimi; iki platformda aynısı. |
 | P-2 | Kısa gövde / istenmemiş gzip | 0 sn'de düşüyor | `short-body` 115 sn yeniden deneyip düşüyor | Küçük fark. Sonuç ve mesaj aynı. aria2'nin iki platformdaki hata kodu farkından geliyor olabilir. |
 | P-3 | aria2 kontrol dosyası kayıt aralığı | ~~Belirtilmemiş (60 sn)~~ → 10 sn | 10 sn | **Giderildi** (KDDM-M-002, Faz 5). Seçenekler artık testle eşit tutuluyor. |
-| P-4 | aria2 mimarisi | Yerel arm64 | ARM64 pakette `aria2c.exe` ve `qjs.exe` **x64** (emülasyon); yt-dlp ve ffmpeg ARM64 | Çalışıyor. Performans ve pil etkisi Faz 6'da ölçülecek. |
+| P-4 | aria2 mimarisi | Yerel arm64 | ARM64 pakette `aria2c.exe` ve `qjs.exe` **x64** (emülasyon); yt-dlp ve ffmpeg ARM64 | Çalışıyor. Faz 6: 10×8 indirmede aria2 VM'de %7,5, Mac'te %10,8 CPU; emülasyonun belirgin bir maliyeti görülmedi (VM ölçümü, mutlak değer değil). |
 | P-5 | Hız sınırı sapması (1 MiB/sn) | −6 … −10 % | −10 … −14 % | İkisi de aria2 kaynaklı (KDDM-S-009). |
 | P-6 | Büyük dosyanın diskte kapladığı yer | APFS: 10 GiB için birkaç saniyede ~3–4 GB | NTFS: 4 GiB için birkaç saniyede 2,7 GB | Dosya sistemi farkı; veri kaybı yok. |
+| P-7 | Uzun liste | `LazyVStack`: yalnızca görünen satırlar | ~~Her indirme için satır (`StackPanel`)~~ → `ItemsRepeater` | **Giderildi** (KDDM-W-006, Faz 6). |
+| P-8 | Boşta CPU | Panel kapalı %0,03; açık %0,1 (Debug) | Kurulu 1.10.9 panel kapalı %0,55, açık %0,36 (VM) | .NET/WinUI taban yükü; uygulama kodu 30 sn'de ~94 ms. Hata sayılmadı; gerçek donanımda ayrıca bakılmalı. |
+| P-9 | Panel kapanınca ekran | Tek `NSHostingView` panel boyunca yaşıyor; kapanınca yalnızca gizleniyor | ~~Her açılışta yeni liste sayfası (odak almış sayfa WinUI'de serbest kalmıyor)~~ → tek sayfa yeniden kullanılıyor | **Giderildi** (KDDM-W-008, Faz 6). Mac'te 12 → 42 aç/kapa: 60 → 61 MB, `leaks` 0. |
 
 ## Tasarım gereği farklı (hata değil)
 

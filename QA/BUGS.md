@@ -9,7 +9,7 @@
 **Doğrulama:**
 - **Mac:** `swift test`.
 - **Windows:** Mac'te `dotnet test`, Windows mantık katmanı.
-- **VM:** `dotnet test`, bütün testler: **193/193** (Faz 3 sonu, ortak test sunucusu açıkken); Faz 4 sonu 198/198 + 9 atlanan (sunucu kapalı).
+- **VM:** `dotnet test`, bütün testler: **193/193** (Faz 3 sonu, ortak test sunucusu açıkken); Faz 4 sonu 198/198 + 9 atlanan (sunucu kapalı). Faz 6 sonu (KDDM-W-007/008 düzeltmeleriyle) **215/215**. Araçlar (`dist\tools-arm64`, `yt-dlp`, `ffmpeg` alt klasörleri) PATH'te olmalı; yoksa aria2/yt-dlp/ffmpeg gerektiren 23 test başarısız oluyor. Faz 6 ortasında bir koşu 213/215 bitti: VM disk dolup duraklarken HugeFile ve Scenarios yarıda kaldı; ikisi tekrar koşulunca geçti.
 - **Ortak test sunucusu:** `Tests/Server/kdtest_server.py`; Mac 127.0.0.1, VM 192.168.206.1 (VMware ağı) üzerinden.
 
 ## Özet
@@ -35,9 +35,12 @@
 | KDDM-M-003 | P3 | Dosya sistemi | Faz 4 düzeltmesinin (isPlainFile) gerilemesi: bağlantı olan klasörde yarım dosya temizliği atlanıyor | Mac | Düzeltildi, doğrulandı (Faz 5) |
 | KDDM-S-012 | P3 | İptal | Birleştirmenin sonunda iptal edilen videonun tam dosyası klasörde kalıyor (satırı yok) | Mac (+ Windows aynı akış) | Düzeltildi, doğrulandı (Faz 5) |
 | KDDM-W-005 | P3 | İptal / disk | İptalden sonra yt-dlp'nin geçici klasörü bazen silinemiyor, bir sonraki açılışa kadar kalıyor | Windows | Düzeltildi, doğrulandı (Faz 5) |
+| KDDM-W-006 | P2 | Performans / arayüz | Windows listesi sanal değil: 490 tamamlanan indirmede panel ~0,6 sn donuyor, +120 MB bellek | Windows | Düzeltildi, doğrulandı (Faz 6) |
+| KDDM-W-007 | P2 | Performans / sızıntı | KDDM-W-006 düzeltmesinin gerilemesi: panel açıkken biten her indirme CPU ve bellek bırakıyor (1 saatte CPU 4,3 → 10 sn/dk) | Windows (yalnızca bu dal) | Düzeltildi, doğrulandı (Faz 6) |
+| KDDM-W-008 | **P1** | Performans / sızıntı | Panelin her açılışı liste sayfasını ve satırlarını bellekte bırakıyor; 490 indirmeyle 10 açılışta 183 MB → 1,17 GB | Windows (1.10.x'te var) | Düzeltildi, doğrulandı (Faz 6) |
 | KDDM-S-009 | P3 | Hız sınırı | İndirmeye özel hız sınırı hedefin %6–14 altında kalıyor (hedef ±%10) | Mac + Windows | Açık (gözlem, aria2) |
 
-**Dağılım:** P0: 0 · P1: 3 · P2: 8 · P3: 9. Açık: 2 (KDDM-S-004, KDDM-S-009).
+**Dağılım:** P0: 0 · P1: 4 · P2: 10 · P3: 9. Açık: 2 (KDDM-S-004, KDDM-S-009).
 
 ---
 
@@ -453,6 +456,108 @@
 
 **Notlar:**
 - **Normal "Çık" (Mac):** Ayrıca denenmedi; `kill -9` daha zor durum ve geçti. Kapanışta liste kaydediliyor, aria2'ye SIGTERM gidiyor (kod incelendi).
+
+---
+
+# Faz 6: performans
+
+**Ölçüm yolu:**
+- **Mac:** `swift build -c release -Xswiftc -DDEBUG` (optimize; test kancaları açık, kendi klasörleri ve köprü portu 47698). `top`, `footprint`, `leaks`, `xctrace` (Time Profiler, SwiftUI).
+- **Windows:** VM'de bu dalın Debug derlemesi (kancalar yalnızca Debug'da), `Tests/Server/win-perf-probe.ps1`. dotnet-counters, dotnet-trace, dotnet-gcdump. Kurulu 1.10.9 ayrıca ölçüldü.
+- VM'deki mutlak değerler gerçek donanımı yansıtmaz; eğilimlere bakıldı. Mac ve VM'de ağır ölçümler aynı anda yapılmadı.
+- Kancalar: `KD_OPEN_PANEL` (paneli açık başlat, `completed` = Tamamlanan sekmesi), `KD_PERF_SCROLL` (Mac kaydırma ölçümü, `DebugScroll`), `KD_PERF` (Windows yenileme süresi günlüğü, `PerfLog`). Hepsi yalnızca Debug derlemede.
+
+## KDDM-W-006: Windows listesi sanal değil
+
+- **Platform:** Windows. **Önem:** P2 (500 öğede panel açılışı belirgin donuyor; bellek artışı).
+- **Tekrar üretme:** 490 tamamlanan indirme, panel Tamamlanan sekmesinde açılıyor (`win-perf-probe.ps1 -Rows 490`).
+  - İlk liste yenilemesi **608,8 ms** (491 satır oluşturuldu). Sekme değiştirme 61,8 ms.
+  - Panel açık boşta çalışma belleği: 0 satırda 157 MB, 490 satırda **278 MB** (+120 MB).
+- **Kök neden:**
+  - Satırlar `StackPanel` içindeydi: her indirme için ekranda olmasa da bir `RowView` oluşturuluyordu.
+  - `RefreshRows` kalkan satırları ararken her satır için listenin tamamını tarıyordu (O(n²)).
+- **Düzeltme:**
+  - `ItemsRepeater` + `StackLayout`: yalnızca görünen satırlar (artı küçük bir pay) oluşturuluyor; ekrandan çıkan satır ağaçtan alınıyor, indirmesini dinlemeyi bırakıyor.
+  - Sıra değişmedikçe liste yeniden kurulmuyor (açık menü kapanmasın diye, eskisi gibi).
+  - Klavyeyle seçim: satır henüz yoksa `GetOrCreateElement` ile oluşturulup görünüme kaydırılıyor.
+- **Doğrulama (VM, aynı ölçüm):**
+  - İlk yenileme **48,5 ms** (12 satır oluşturuldu); kaydırma sırasında yenilemeler 2,6–5 ms.
+  - Panel açık boşta **174 MB** (490 satırın ek maliyeti +120 MB → ~+17 MB). 10 indirmeyle %6,7 CPU (önce %5,9; VM gürültüsü içinde).
+  - Ekran görüntüleriyle: liste doğru çiziliyor; 30 kez ↓ ile seçim 30. satıra geçip görünüme kaydırılıyor; fare tekerleğiyle 400 adımda boşluksuz kaydırma.
+- **Mac:** Sorun yok. `DownloadListView` zaten `LazyVStack` kullanıyor (tembel); 490 satırda CPU %4,5 (0 satırda %4,1), bellek +11 MB, kaydırmada hiçbir kare 16,7 ms'yi aşmadı.
+
+## KDDM-W-007: Biten indirmeler panel açıkken iş bırakıyor (gerileme)
+
+- **Platform:** Windows, yalnızca bu dal: KDDM-W-006 düzeltmesi (6b9224b) getirdi, yayımlanmadı. **Önem:** P2.
+- **Nasıl bulundu:** 1 saatlik testte (panel açık, yavaş indirme + 2 dk'da bir küçük indirme) CPU 4,3 → ~10 sn/dk'ya, özel bellek 41 → 104–112 MB'a, yığındaki nesne sayısı 18,6 bin → 54,4 bine çıktı.
+- **Daraltma (6'şar dakikalık koşular):**
+  - Panel kapalıyken, başka sekmedeyken ya da satır görünürken düz.
+  - Panel açıkken 60 küçük indirme bitince: CPU 3,6 → 12,7 sn/dk, +78 MB, 292 `RowView` ve 292 ilerleme çubuğu canlı.
+  - Sanallaştırma öncesi derleme (e58a198) aynı testte düz: 1 `RowView`, CPU 3,3 → 3,1.
+- **Kök neden:**
+  - Liste sırası her değiştiğinde (indirme eklenince/bitince) `ItemsRepeater` görünen satırları bırakıp yeniden istiyor.
+  - Bırakılan `RowView`'lar serbest kalmıyordu. `Loaded`/`Unloaded` ile kurulan abonelik yüzünden süren indirme hepsini güncellemeyi sürdürüyordu.
+- **Düzeltme:**
+  - Satırlar havuzda tutulup başka indirmelere yeniden bağlanıyor (`RowView.Show`/`Hide`).
+  - Abonelik liste tarafından açılıp kapatılıyor.
+  - Satır sayısı ekrandaki kadarla sınırlı: 490 satırı baştan sona kaydırınca 31.
+  - Yalnızca aboneliği düzeltmek CPU'yu düzeltti ama 287 satır yine canlı kaldı. Araç ipucu, menü, sürükleme ve eylem düğmelerini tek tek kapatmak da satırları serbest bırakmadı. Bu yüzden havuz seçildi.
+- **Regresyon testi:** `Tests/Server/win-leak-probe.ps1`. Panel açık, yavaş indirme sürerken 60 küçük indirme ekleniyor. CPU/dk oranı 1,5'i ya da canlı `RowView` sayısı 20'yi aşarsa başarısız.
+  - Hatalı derleme: 3,57 → 13,24 sn/dk (×3,71), 297 `RowView`, **FAIL**.
+  - Düzeltme: 3,49 → 2,84 sn/dk, 2 `RowView`, özel bellek 53 → 49 MB, **PASS**.
+- **Mac:** Aynı desen yok. `LazyVStack` satırları SwiftUI yönetiyor; 1 saatlik testte RSS sabit, `leaks` 0.
+
+## KDDM-W-008: Panelin her açılışı liste sayfasını bellekte bırakıyor
+
+- **Platform:** Windows; yayımlanmış 1.10.x'te de var. **Önem:** P1. Kullanımla sınırsız büyüyor; çok indirmesi olan kullanıcıda birkaç düzine açılışta gigabaytlara çıkar.
+- **Tekrar üretme:** 490 tamamlanan indirme. Panel 10 kez açılıp Esc ile kapatılıyor, yığın sayımı dotnet-gcdump ile.
+
+  | Derleme | Önce | 10 açılıştan sonra |
+  | --- | --- | --- |
+  | Sanallaştırma öncesi (1.10.x ile aynı liste) | ListPage 1, RowView 490, 183 MB | ListPage 11, RowView 5.390, **1.171 MB** |
+  | Sanallaştırma sonrası | ListPage 1, RowView 12, 47 MB | ListPage 11, RowView 132, 94 MB |
+
+- **Kök neden:**
+  - Panel her açılışta yeni bir `ListPage` kurup klavye odağını ona veriyordu; kapanınca sayfayı ağaçtan çıkarıyordu.
+  - WinUI bir kez odak almış öğeyi serbest bırakmıyor. Boş bir `UserControl` ile de aynı. Odak verilmeyen sayfa serbest kalıyor.
+  - dotnet-dump `gcroot`'ta yönetilen kök yok; öğeyi WinUI'nin yerel tarafı tutuyor.
+- **Elenenler (her biri ölçüldü, sızıntı sürdü):**
+  - Zamanlayıcıları sayfaya bağlayıp kapanışta ayırmak.
+  - Liste fabrikasını bırakmak.
+  - Sayfanın bölümlerini tek tek çıkarmak; boş sayfa da sızdı.
+  - Odağı kapanmadan önce başka öğeye taşımak.
+  - Sayfayı geç kaldırmak.
+  - Paneli Esc yerine odak kaybıyla kapatmak.
+  - Erişilebilirlik eşini kapatmak.
+- **Düzeltme:**
+  - Panel tek bir liste sayfasını açılıştan açılışa yeniden kullanıyor. Tema, vurgu rengi ya da dil değişince sayfa yeniden kuruluyor.
+  - Sayfa her yüklenişte yeni bir sayfa gibi başlıyor: en üste kaydırılıyor, arama kutusu mağazadaki metinle eşitleniyor.
+  - Ekran görüntüleriyle doğrulandı: kaydırıp kapatınca yeniden açılış en üstte; arama korunuyor (eskisi gibi); ok tuşlarıyla seçim çalışıyor.
+- **Kalan:** Ayarlar ve Link ekle ekranları her ziyarette yeniden kuruluyor. İçlerinde bir alan odak alırsa ekran aynı yolla bellekte kalıyor; bu ekranlar küçük (satır yok) ve seyrek açılıyor. Kök neden WinUI'de.
+- **Regresyon testi:** `Tests/Server/win-panel-cycle-probe.ps1`. 490 satırlı test kopyasında panel 10 kez açılıp kapatılıyor; 2'den fazla `ListPage` canlıysa başarısız.
+  - Düzeltmeden önce: ListPage 1 → 11, RowView 11 → 111, 52 → 92 MB, **FAIL**.
+  - Düzeltme: ListPage 1 → 1, RowView 12 → 12, 53 → 55 MB, **PASS**.
+- **Mac:** Sorun yok. Panel tek bir `NSHostingView` tutuyor; kapanınca yalnızca gizleniyor. Ölçüm (Debug, 490 satır, `KD_PERF_CYCLE`): 12 ve 42 aç/kapa sonrası bellek 60 → 61 MB, `AGSubgraph` 82 → 82, `ViewGraph` 8 → 8; `leaks` 0.
+
+## Faz 6: ölçümler
+
+| Ölçüm | Mac | Windows (VM) |
+| --- | --- | --- |
+| Soğuk açılış (köprü hazır) | İlk 435 ms, sonra ~145 ms | 2,1–2,5 sn (zamanlanmış görev başlangıcı ~1 sn dahil) |
+| Boşta, panel kapalı (60 sn / 30 sn) | CPU %0,03, 67 MB, ~3 uyanma/sn, güç 0,0; aria2 başlatılmıyor | Debug: %0,7, 82 MB. Kurulu 1.10.9: %0,55, 48 MB |
+| Boşta, panel açık (Tamamlanan sekmesi) | Debug: %0,1, 85 MB; 490 satırda %0,1, 100 MB | Debug: %2,0, 157 MB; 490 satırda 174 MB (KDDM-W-006 sonrası). Kurulu 1.10.9: %0,36, 119 MB |
+| 10 indirme × 8 bağlantı (80 bağlantı, ~32 MB/sn) | Panel kapalı: uygulama %1,0, 72 MB; aria2 %10,8, 31 MB. Panel açık: %4,3, 114 MB | Panel açık: uygulama %5,0, aria2 %7,5 (x64 emülasyon, P-4), 80 bağlantı |
+| 500 öğe (490 tamamlanan + 10 inen), panel açık | CPU %4,5, +11 MB; kaydırma p50 1,3 ms, p95 2,8–2,9 ms, en kötü 13,3 ms; 16,7 ms'yi aşan kare yok | KDDM-W-006 düzeltmesinden sonra: ilk yenileme 48,5 ms, +17 MB |
+| İlerleme güncellemesi (throttle) | aria2 0,5 sn'de bir sorgulanıyor; SwiftUI şablonunda satır başına ~1,56 gövde/sn, liste görünümü yeniden hesaplanmıyor | 0,5 sn sorgu; yenilemeler 60 ms'de birleştiriliyor |
+| Sızıntı | `leaks`: 0 (10×8 sonrası ve 1 saat sonrası) | KDDM-W-007 ve KDDM-W-008 bulundu, düzeltildi; iki prob da geçiyor |
+| 1 saatlik indirme (600 MB + 2 dk'da bir 5 MB, panel açık) | RSS ilk dakikalarda 88–93 MB, sonra 45–56 MB arasında sabit; artış yok. İndirme bitince uygulama CPU'su ~%0,1 | KDDM-W-007/008 düzeltmeleriyle (Debug, 31 indirme, 32 dosya): özel bellek 60 dk boyunca 48–57 MB, artış yok; CPU 2. dakikadan sonra sabit ~3,0 sn/dk; yığın nesneleri 17,2 bin → 20,6 bin. Düzeltmeden önceki koşu: 41 → 112 MB, CPU 4,3 → 10 sn/dk, 18,6 bin → 54,4 bin nesne (KDDM-W-007'yi bu koşu buldu) |
+
+**Notlar:**
+- **Mac Time Profiler (15 sn, 10×8, panel açık):** Zamanın çoğu SwiftUI güncellemesi ve çizim. `DownloadRow.body` 63 ms, listenin otomatik kaydı (JSON) 57 ms, aria2 sorgusu 33 ms; `visibleItems` önemsiz.
+- **Windows boşta CPU:** dotnet-trace'te (60 sn) uygulama kodu olarak yalnızca panel açıkken 5 sn'lik eklenti durumu denetimi (kayıt defteri + `File.Exists`) ve 1 sn'lik `Tick()` görüldü; zamanın neredeyse tamamı bekleme. Kurulu sürümde 30 sn'de toplam 94 ms (%0,3). Kalan fark .NET/WinUI'nin kendi taban yükü; uygulamada düzeltilecek belirgin bir şey yok.
+- **Windows sayaçları (490 satır, 10 indirme):** ayırma ~0,7 MB/sn, gen2 ~2,2 MB, LOH 7,5 MB, GC duraklaması ~0.
+- **Test izolasyonu:** Windows test kopyası açılışta kurulu uygulamanın Başlat menüsü kısayolunu ve oturum açılışı kaydını kendine çeviriyordu. `AppFolders.IsTestCopy` ile test kopyası bunlara dokunmuyor; her ölçümden sonra ikisinin de değişmediği doğrulanıyor.
+- **Ölçüm sırasında:** Mac diski doldu, VMware VM'yi duraklattı. Yer açılınca VM kaldığı yerden sürdü. Uygulama hatası değil.
 
 ---
 
