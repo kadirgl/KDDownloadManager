@@ -548,4 +548,14 @@ public class ParsingTests
         archive.Write("{bu json değil");
         Assert.Empty(archive.Load());
     }
+
+    /// <summary>QA phase 4 (DLL search order): helper tools never start in the app's current folder, which can be the
+    /// Downloads folder when the app is opened from a .torrent file.</summary>
+    [Fact]
+    public void ToolsStartOutsideCurrentFolder()
+    {
+        var info = Tools.StartInfo("aria2c", ["--version"]);
+        Assert.Equal(AppContext.BaseDirectory, info.WorkingDirectory);
+        Assert.False(info.UseShellExecute);
+    }
 }
