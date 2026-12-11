@@ -264,6 +264,19 @@ public class FormatTests
         Assert.Equal(newer, AppUpdater.IsNewer(candidate, other));
     }
 
+    /// <summary>QA phase 7, KDDM-W-009: the release notes were shown as raw Markdown ("## Değişiklikler", "**…**",
+    /// "- "). As on macOS: install notes after "---" dropped, headings bold, list items "•", **bold** spans.</summary>
+    [Fact]
+    public void ReleaseNotesForDisplay()
+    {
+        var notes = "## Değişiklikler\n\n- **WhatsApp Web** düzeltildi.\n* İkinci madde\nDüz satır\n\n---\nKurulum: Setup.exe'yi çalıştırın.";
+        var lines = AppUpdater.DisplayNotes(notes);
+        string Show(IEnumerable<(string Text, bool Bold)> runs) => string.Concat(runs.Select(r => r.Bold ? "[" + r.Text + "]" : r.Text));
+        Assert.Equal(["[Değişiklikler]", "", "•  [WhatsApp Web] düzeltildi.", "•  İkinci madde", "Düz satır"], lines.Select(Show));
+        Assert.Empty(AppUpdater.DisplayNotes("  \n---\nyalnızca kurulum"));
+        Assert.Equal(["a ** b"], AppUpdater.DisplayNotes("a ** b").Select(Show));
+    }
+
     [Fact]
     public void ErrorTexts()
     {
