@@ -9,7 +9,7 @@
 **Doğrulama:**
 - **Mac:** `swift test`.
 - **Windows:** Mac'te `dotnet test`, Windows mantık katmanı.
-- **VM:** `dotnet test`, bütün testler: **193/193** (Faz 3 sonu, ortak test sunucusu açıkken).
+- **VM:** `dotnet test`, bütün testler: **193/193** (Faz 3 sonu, ortak test sunucusu açıkken); Faz 4 sonu 198/198 + 9 atlanan (sunucu kapalı).
 - **Ortak test sunucusu:** `Tests/Server/kdtest_server.py`; Mac 127.0.0.1, VM 192.168.206.1 (VMware ağı) üzerinden.
 
 ## Özet
@@ -27,9 +27,12 @@
 | KDDM-S-004 | P2 | HTTP / bütünlük | Duraklatılmışken sunucudaki dosya değişirse eski + yeni karışımı "tamamlandı" sayılıyor | Mac + Windows | **Açık**: karar gerekiyor |
 | KDDM-S-007 | P2 | Dosya sistemi | İndirme sürerken yarım dosya silinirse, diskte olmayan dosya "tamamlandı" görünüyor | Mac + Windows | Düzeltildi, doğrulandı (Faz 3) |
 | KDDM-S-005 | P3 | HTTP / hata mesajı | Sertifika hatası ~112 sn boşuna yeniden deneniyor, mesaj İngilizce ve teknik; "No URI available." | Mac + Windows | Düzeltildi, doğrulandı (Faz 3) |
+| KDDM-S-010 | P2 | Güvenlik / yol aşımı | Eklentiden/sunucudan gelen ".." adı satırda temizlenmiyor; yarım dosya temizliği klasör silebilirdi | Mac + Windows | Düzeltildi, doğrulandı (Faz 4) |
+| KDDM-S-011 | P3 | Güvenlik / yol aşımı | Magnet'in `dn=../../.zshrc`'si ve adresteki `%2F` satır adında klasör dışını gösteriyor | Mac + Windows | Düzeltildi, doğrulandı (Faz 4) |
+| KDDM-W-004 | P3 | Güvenlik / DLL | Yardımcı araçlar uygulamanın o anki klasöründe (İndirilenler olabilir) başlatılıyor | Windows | Düzeltildi, doğrulandı (Faz 4) |
 | KDDM-S-009 | P3 | Hız sınırı | İndirmeye özel hız sınırı hedefin %6–14 altında kalıyor (hedef ±%10) | Mac + Windows | Açık (gözlem, aria2) |
 
-**Dağılım:** P0: 0 · P1: 3 · P2: 6 · P3: 3. Açık: 2 (KDDM-S-004, KDDM-S-009).
+**Dağılım:** P0: 0 · P1: 3 · P2: 7 · P3: 5. Açık: 2 (KDDM-S-004, KDDM-S-009).
 
 ---
 
@@ -263,6 +266,82 @@
 - **Büyük dosya, Windows:** 4 GiB'lık dosya için birkaç saniyede 2,7 GB ayrılıyor; NTFS en uzak segmente kadar sıfır dolduruyor. Disk yetmiyorsa indirme erken "disk dolu" ile düşer.
 - **Windows ARM64 paketi:** `aria2c.exe` ve `qjs.exe` x64 derlemesi, emülasyonla çalışıyor; yt-dlp ve ffmpeg ARM64 yerel.
 - **Yazılamayan "Farklı kaydet" klasörü:** Mac sessizce indirme klasörüne kaydediyor, Windows hata veriyor. Bkz. PARITY.md.
+
+---
+
+# Faz 4: güvenlik
+
+## KDDM-S-010: ".." adı klasör dışını gösteriyor; temizlik klasör silebilirdi
+
+- **Platform:** Mac ve Windows.
+- **Önem:** P2. Tetiklenmesi çok zor, sonucu ağır.
+- **Bölüm:** Güvenlik / yol aşımı.
+- **Tekrar üretme:** Köprüye `/add` ile `{"url": "...", "filename": ".."}` gönderilir. Aynı yol, sunucunun Content-Disposition adıyla devralınan Chrome indirmesinde de açık.
+- **Beklenen:** Ad temizlenir; satırın adı da dosya yolu da indirme klasörünün içinde kalır.
+- **Gerçek:**
+  - aria2'ye giden ad temizleniyordu ama satırın adı (`fileName`) temizlenmiyordu; `..` olarak kalıyordu.
+  - Aynı ad ikinci kez gelince seçilen ad `.. (1)` oluyordu.
+  - Uygulama kapanırken yarım dosya temizliği `klasör/..` yolunu kuruyor. Yanında `...aria2` adlı bir dosya bulunsaydı Mac'te `removeItem` üst klasörü (ev klasörünü) içeriğiyle birlikte silerdi.
+- **Kanıt:** `traversalNames` / `TraversalNames` testleri `..` için iki platformda da başarısızdı. `../../`, `..\..\`, mutlak yol ve UNC adları zaten temizleniyordu.
+- **Kök neden:**
+  - Mac `Store/DownloadStore.swift` `insert`: `name = saveAs ?? request.filename` temizlenmeden `DownloadItem`'a veriliyordu.
+  - Windows `Store/DownloadStore.cs` `Insert`: aynısı.
+- **Düzeltme:**
+  1. Ad görünen ad olarak da temizleniyor.
+  2. İkinci katman: yarım dosya temizliği (`terminating` ve `leftoverFiles`) yalnızca klasörün doğrudan içindeki bir *dosyayı* siliyor (`isPlainFile` / `IsPlainFile`).
+  - Commit `1b7e896` `[shared]`.
+- **Regresyon testleri:** `traversalNames`, `cleanupNeverTouchesFolders` (iki platformda aynı adla).
+
+## KDDM-S-011: Adresten çıkan ad klasör dışını gösteriyor
+
+- **Platform:** Mac ve Windows.
+- **Önem:** P3. Savunma katmanı; aria2 dosyayı kendi temiz adıyla yazıyor.
+- **Tekrar üretme:** `magnet:?xt=…&dn=..%2F..%2F.zshrc` ya da `https://…/..%2F..%2F.zshrc` ad verilmeden eklenir.
+- **Gerçek:** Satırın adı `../../.zshrc` oluyordu.
+  - Hedef henüz bilinmezken "Dosyasıyla sil", uzantı ekleme ve "sayfa mı" denetimleri yolu bu addan kuruyor.
+  - Windows'ta `%5C` (`\`) de aynı sonucu veriyordu.
+- **Kök neden:**
+  - Mac `Models/DownloadItem.swift` `suggestedName`: magnet `dn`'i ve çözülmüş yol bileşeni olduğu gibi dönüyordu.
+  - Windows `Models/DownloadItem.cs` `SuggestedName`: aynısı.
+- **Düzeltme:** Adresten çıkan ad temizleniyor; boş kalırsa "Torrent" ya da "İndirme". Commit `fd4e5f3`.
+- **Regresyon testi:** `traversalFromAddress` / `TraversalFromAddress`. İki platformda da başarısızdı.
+- **aria2 tarafı:** `../../kacak.txt` içeren torrent dosyaları (tek dosya ve çok dosya) denendi. aria2 ikisini de "Detected directory traversal" (hata 26) ile reddetti; klasör dışına dosya yazılmadı.
+
+## KDDM-W-004: Yardımcı araçların çalışma klasörü
+
+- **Platform:** Windows.
+- **Önem:** P3. Sağlamlaştırma; bugün sömürülebilir bir yol yok.
+- **Durum:** aria2c, yt-dlp, ffmpeg ve qjs çalışma klasörü belirtilmeden başlatılıyordu, uygulamanın o anki klasörünü devralıyordu.
+  - Uygulama bir .torrent dosyasından ya da magnet linkinden açılınca bu klasör İndirilenler olabilir.
+  - Windows, yolsuz adla yüklenen ve sistemde bulunmayan bir DLL'i (SafeDllSearchMode'da) sistem klasörlerinden sonra çalışma klasöründe arar.
+- **Kanıt (sömürülebilir değil):** 1.10.10 ARM64 paketindeki bütün exe'lerin PE içe aktarma tabloları tarandı (gecikmeli yüklenenler dahil).
+  - `aria2c.exe`: IPHLPAPI, Secur32, WSOCK32; hepsi System32'de.
+  - `createdump.exe`: dbghelp (System32).
+  - Diğerlerinin hepsi yanındaki DLL'leri kullanıyor.
+  - yt-dlp (PyInstaller) kendi `_internal` klasörünü `SetDllDirectory` ile kullanıyor; ffmpeg dinamik yüklemeyi uygulama ve System32 klasörüyle sınırlıyor.
+- **Düzeltme:** Çalışma klasörü uygulamanın klasörü (`AppContext.BaseDirectory`). Commit `67d387f` `[win]`.
+- **Regresyon testi:** `ToolsStartOutsideCurrentFolder`. VM'de gerçek aria2c, yt-dlp ve ffmpeg testleri yeni klasörle geçiyor.
+- **Mac'te karşılığı:** Yok. dyld çalışma klasöründe kitaplık aramıyor; araçlar `/` klasöründe başlıyor.
+
+## Faz 4: güvenli olduğu doğrulananlar
+
+| Konu | Mac | Windows | Kanıt |
+| --- | --- | --- | --- |
+| Komut enjeksiyonu (`--exec`, `-o` ile başlayan URL) | `Process.arguments` dizi; yt-dlp'de URL'den önce `--` | `ArgumentList`; yt-dlp'de `--` | Kod incelendi. Köprü ve "Link ekle" yalnızca `http(s)://`, `ftp://`, `magnet:` ile başlayanı kabul ediyor (`looksLikeLink`). aria2'ye adres argv ile değil JSON-RPC ile gidiyor. |
+| Kabuk kullanımı | `/bin/sh -c` yalnızca güncelleme, taşıma ve yeniden başlatmada; değişken veriler (yol, pid) betiğe gömülmüyor, `$0`/`$1` olarak geçiyor | PowerShell yalnızca güncelleme ve yeniden başlatmada; yol `'` kaçışıyla. Kurulum argümanında yol tırnaklı; Windows yolunda `"` olamaz. | Kod incelendi |
+| `UseShellExecute=true` / `NSWorkspace.open` | Yalnızca kullanıcının "Aç"ı ve sabit adresler | Yalnızca "Aç", klasör ve sabit adresler (`ms-settings:`, mağaza) | Kod incelendi |
+| Eklenti köprüsü | Yalnızca 127.0.0.1 (`requiredLocalEndpoint`); Origin yalnızca iki eklenti kimliği; gövde ≤ 1 MB | `TcpListener(IPAddress.Loopback)`; aynı Origin denetimi; ≤ 1 MB | `rejectsForeignOrigins` (Origin yok, web sitesi, başka eklenti, `null` → 403). Web sayfası Origin'i değiştiremiyor; DNS rebinding de Origin'e takılıyor. |
+| aria2 JSON-RPC | Yalnızca loopback, her açılışta rastgele `--rpc-secret` (UUID), CORS izni yok | Aynı (`Guid`) | Canlı deneme: anahtarsız ve yanlış anahtarlı `aria2.addUri` → "Unauthorized"; OPTIONS'ta `Access-Control-*` yok; dinlenen adresler `127.0.0.1` ve `[::1]`. Web sayfası RPC ile `dir=~/Library/LaunchAgents` yazdıramaz. |
+| Protokol / dosya işleyicisi | `magnet:` ve `.torrent` → listeye eklenir. Tarayıcı her açılışta onay sorar (Chrome'un kendi korumasıdır). Yer seçtirilemez; indirme klasörüne iner. | Aynı; komut satırında yalnızca link ve `.torrent` alınıyor (`IsOpenable`) | Kod incelendi; dn ve torrent içi yollar yukarıda |
+| Eklentiye sayfadan gelen mesajlar | `videos.js`: sayfa yalnızca "indir" düğmesini gösterebilir, indirme yine kullanıcının tıklamasıyla başlar. `youtube.js`: yalnızca biçim listesi. `onMessageExternal` / `externally_connectable` yok. | Aynı eklenti | Kod incelendi |
+| TLS | Doğrulama hiçbir yerde kapatılmıyor | Aynı | Faz 3 (KDDM-S-005) |
+| Güncelleme paketi | Ed25519 imzası tutmayan paket reddediliyor | Aynı | `UpdaterTests` (iki platform) |
+| Loglarda hassas veri | Kalıcı log dosyası yok; `print` yalnızca stdout'a gidiyor (Mac uygulamasında görünmez) | `app.log` yalnızca istisna yığınları ve bildirim hataları (≤ 1 MB, dönüyor) | Bütün log yazan yerler tarandı; çerez, token ve RPC anahtarı yazılmıyor. Çerezler yalnızca bellekte; yt-dlp'ye 0600 geçici dosyayla gidip siliniyor (`FileTests`). |
+
+**Bilinçli kabul edilen (aynı kullanıcı düzeyinde):**
+- aria2'nin RPC anahtarı süreç argümanında; aynı kullanıcının süreçleri `ps` ile görebilir.
+- Köprüye aynı bilgisayardaki herhangi bir süreç Origin başlığını taklit ederek istek atabilir.
+- İkisi de aynı kullanıcı haklarıyla çalışan bir saldırgan gerektiriyor; o saldırgan zaten dosyalara doğrudan erişebiliyor.
 
 ---
 
