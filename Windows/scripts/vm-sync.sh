@@ -54,13 +54,13 @@ ARCHIVE="$(mktemp -t kd-src).tar"
 trap 'rm -f "$ARCHIVE"' EXIT
 # Derleme çıktıları, üretilmiş paketler ve yerel dosyalar gitmez.
 COPYFILE_DISABLE=1 tar -cf "$ARCHIVE" --exclude 'bin' --exclude 'obj' --exclude '.DS_Store' --exclude 'Windows/dist' \
-    Windows ChromeExtension Tests/Windows Package.swift scripts/update-public-key.txt \
+    Windows ChromeExtension Tests/Windows Tests/Server Package.swift scripts/update-public-key.txt \
     Sources/KDDownloadManager/Support/BrowserExtension.swift Sources/KDDownloadManager/Models/DownloadItem.swift
 "${SCP[@]}" "$ARCHIVE" "$KD_VM:C:/kd/src.tar" 2>/dev/null || {
     "${SSH[@]}" "New-Item -ItemType Directory -Force C:\\kd | Out-Null" && "${SCP[@]}" "$ARCHIVE" "$KD_VM:C:/kd/src.tar"
 }
 # Önceki kaynaklar silinir; derleme önbellekleri (bin, obj) ve Windows\dist kalır.
-remote "Get-ChildItem '$DEST' -Exclude Windows,Tests | Remove-Item -Recurse -Force; Get-ChildItem '$DEST\\Windows' -ErrorAction SilentlyContinue | Where-Object { \$_.Name -notin 'KDDownloadManager','dist' } | Remove-Item -Recurse -Force; Get-ChildItem '$DEST\\Windows\\KDDownloadManager','$DEST\\Tests\\Windows' -ErrorAction SilentlyContinue | Where-Object { \$_.Name -notin 'bin','obj' } | Remove-Item -Recurse -Force; tar -xf C:\\kd\\src.tar -C '$DEST'; Remove-Item C:\\kd\\src.tar"
+remote "Get-ChildItem '$DEST' -Exclude Windows,Tests | Remove-Item -Recurse -Force; Get-ChildItem '$DEST\\Windows' -ErrorAction SilentlyContinue | Where-Object { \$_.Name -notin 'KDDownloadManager','dist' } | Remove-Item -Recurse -Force; Get-ChildItem '$DEST\\Tests\\Server' -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force; Get-ChildItem '$DEST\\Windows\\KDDownloadManager','$DEST\\Tests\\Windows' -ErrorAction SilentlyContinue | Where-Object { \$_.Name -notin 'bin','obj' } | Remove-Item -Recurse -Force; tar -xf C:\\kd\\src.tar -C '$DEST'; Remove-Item C:\\kd\\src.tar"
 
 if [[ $# -gt 0 ]]; then
     remote "$1"

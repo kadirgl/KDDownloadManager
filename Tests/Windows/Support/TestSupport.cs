@@ -214,3 +214,40 @@ public sealed class TestServer : IDisposable
         return data;
     }
 }
+
+/// <summary>
+/// Runs async test code on one dedicated thread with its own SynchronizationContext, the way the app runs the engines
+/// on the UI thread (Program.SafeContext): every await resumes on that thread, so engine state is never touched from
+/// two threads at once.
+/// </summary>
+public static class UiThread
+{
+    sealed class Pump : SynchronizationContext
+    {
+        readonly BlockingCollection<(SendOrPostCallback Callback, object? State)> queue = new();
+        public override void Post(SendOrPostCallback d, object? state) { try { queue.Add((d, state)); } catch (InvalidOperationException) { } }
+        public override void Send(SendOrPostCallback d, object? state) => throw new NotSupportedException();
+        public override SynchronizationContext CreateCopy() => this;
+        public void Complete() => queue.CompleteAdding();
+        public void Run() { foreach (var (callback, state) in queue.GetConsumingEnumerable()) callback(state); }
+    }
+
+    public static Task Run(Func<Task> body)
+    {
+        var done = new TaskCompletionSource();
+        var thread = new Thread(() =>
+        {
+            var pump = new Pump();
+            SynchronizationContext.SetSynchronizationContext(pump);
+            Task task;
+            try { task = body(); }
+            catch (Exception error) { done.SetException(error); return; }
+            task.ContinueWith(_ => pump.Complete(), TaskScheduler.Default);
+            pump.Run();
+            if (task.Exception is { } failure) done.SetException(failure.InnerExceptions);
+            else done.SetResult();
+        }) { IsBackground = true, Name = "test UI thread" };
+        thread.Start();
+        return done.Task;
+    }
+}

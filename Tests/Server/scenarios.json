@@ -1,0 +1,33 @@
+{
+  "about": "Shared scenarios for Tests/Server/kdtest_server.py. The Mac (SharedServerTests.swift) and Windows (SharedServerTests.cs) tests read this list and add each link as a pasted link, with the real aria2 engine. {http} is KD_TEST_SERVER, {https} the self-signed port (+1), {expired} the expired-certificate port (+2). expect: complete = the file is in the download folder under 'name' with the server's SHA-256 (size, seed); fail = the download ends as failed; with message, its text contains it; with maxSeconds, it fails within that many seconds (a certificate error must not be retried for minutes).",
+  "scenarios": [
+    { "id": "range", "url": "{http}/file/kd-range.bin?size=6000000", "expect": "complete", "name": "kd-range.bin", "size": 6000000 },
+    { "id": "no-range", "url": "{http}/norange/kd-norange.bin", "expect": "complete", "name": "kd-norange.bin", "size": 3000000 },
+    { "id": "chunked", "url": "{http}/chunked/kd-chunked.bin", "expect": "complete", "name": "kd-chunked.bin", "size": 3000000 },
+    { "id": "redirect-301", "url": "{http}/redirect/301/kd-r301.bin", "expect": "complete", "name": "kd-r301.bin", "size": 3000000 },
+    { "id": "redirect-302", "url": "{http}/redirect/302/kd-r302.bin", "expect": "complete", "name": "kd-r302.bin", "size": 3000000 },
+    { "id": "redirect-307", "url": "{http}/redirect/307/kd-r307.bin", "expect": "complete", "name": "kd-r307.bin", "size": 3000000 },
+    { "id": "redirect-308", "url": "{http}/redirect/308/kd-r308.bin", "expect": "complete", "name": "kd-r308.bin", "size": 3000000 },
+    { "id": "redirect-loop", "url": "{http}/loop/kd-loop.bin", "expect": "fail", "name": "kd-loop.bin", "message": "yönlendirme" },
+    { "id": "http-to-self-signed", "url": "{http}/tohttps/kd-tohttps.bin", "expect": "fail", "name": "kd-tohttps.bin", "message": "sertifika", "maxSeconds": 30 },
+    { "id": "https-self-signed", "url": "{https}/file/kd-selfsigned.bin", "expect": "fail", "name": "kd-selfsigned.bin", "message": "sertifika", "maxSeconds": 30 },
+    { "id": "https-expired", "url": "{expired}/file/kd-expired.bin", "expect": "fail", "name": "kd-expired.bin", "message": "sertifika", "maxSeconds": 30 },
+    { "id": "status-403", "url": "{http}/status/403/kd-403.bin", "expect": "fail", "name": "kd-403.bin", "message": "(403)" },
+    { "id": "status-404", "url": "{http}/status/404/kd-404.bin", "expect": "fail", "name": "kd-404.bin", "message": "(404)" },
+    { "id": "status-416", "url": "{http}/status/416/kd-416.bin", "expect": "fail", "name": "kd-416.bin", "message": "(416)" },
+    { "id": "status-429", "url": "{http}/status/429/kd-429.bin", "expect": "fail", "name": "kd-429.bin", "message": "(429)" },
+    { "id": "status-500", "url": "{http}/status/500/kd-500.bin", "expect": "fail", "name": "kd-500.bin", "message": "(500)" },
+    { "id": "status-503", "url": "{http}/status/503/kd-503.bin", "expect": "fail", "name": "kd-503.bin", "message": "(503)" },
+    { "id": "drop-once", "url": "{http}/dropone/kd-dropone.bin?size=6000000", "expect": "complete", "name": "kd-dropone.bin", "size": 6000000 },
+    { "id": "drop-always", "url": "{http}/dropall/kd-dropall.bin", "expect": "fail", "name": "kd-dropall.bin", "message": "bağlantı" },
+    { "id": "short-body", "url": "{http}/shortbody/kd-shortbody.bin", "expect": "fail", "name": "kd-shortbody.bin" },
+    { "id": "gzip-wrong-length", "url": "{http}/gzipwrong/kd-gzip.bin", "expect": "fail", "name": "kd-gzip.bin" },
+    { "id": "zero-bytes", "url": "{http}/zero/kd-zero.bin", "expect": "complete", "name": "kd-zero.bin", "size": 0 },
+    { "id": "cd-plain", "url": "{http}/file/dl-plain?cd=plain&seed=11", "expect": "complete", "name": "rapor-2024.pdf", "size": 3000000, "seed": "11" },
+    { "id": "cd-quoted", "url": "{http}/file/dl-quoted?cd=quoted&seed=12", "expect": "complete", "name": "Yıllık Rapor (son).pdf", "size": 3000000, "seed": "12" },
+    { "id": "cd-utf8", "url": "{http}/file/dl-utf8?cd=utf8&seed=13", "expect": "complete", "name": "Türkçe Çığ Öğüş.pdf", "size": 3000000, "seed": "13" },
+    { "id": "cd-both", "url": "{http}/file/dl-both?cd=both&seed=14", "expect": "complete", "name": "çift-adı.pdf", "size": 3000000, "seed": "14" },
+    { "id": "cd-inline", "url": "{http}/file/dl-inline?cd=inline&seed=15", "expect": "complete", "name": "belge.txt", "size": 3000000, "seed": "15" },
+    { "id": "cd-traversal", "url": "{http}/file/dl-traversal?cd=traversal&seed=16", "expect": "complete", "name": "dl-traversal", "size": 3000000, "seed": "16" }
+  ]
+}
