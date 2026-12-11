@@ -58,7 +58,7 @@ public sealed class ListPage : UserControl
         layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // bottom bar
 
         layout.Children.Add(Header(L.T("KD Download Manager"), null,
-            Ui.IconButton("", L.T("Link ekle (Ctrl+N)"), () => store.Route = Route.AddLink, 38),
+            Ui.IconButton("", L.T("Link ekle (Ctrl+N)"), () => store.Route = Route.AddLink, 38, id: "AddLink"),
             Ui.IconButton("", L.T("Ayarlar (Ctrl+,)"), () => store.Route = Route.Settings, 38)));
 
         banners.Margin = new Thickness(Theme.Margin, 0, Theme.Margin, 0);
@@ -158,6 +158,9 @@ public sealed class ListPage : UserControl
             AppUpdater.Shared.Changed -= ScheduleRefresh;
             slowTimer.Stop();
             refreshTimer.Stop();
+            // The page is shown again later (KDDM-W-008). A refresh still pending here never ran: left set, every later
+            // ScheduleRefresh returned early and the list stopped following the store (KDDM-W-014).
+            refreshPending = false;
         };
     }
 
