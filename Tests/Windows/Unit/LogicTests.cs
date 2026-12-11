@@ -156,6 +156,25 @@ public class FileNameTests
         Assert.False(cut.EndsWith('.') || cut.EndsWith(' '), cut);
     }
 
+    [Fact]
+    public void MarkOfTheWebOrigin()
+    {
+        Assert.Equal("https://cdn.example/a/b.exe", MarkOfTheWeb.CleanedOrigin("https://ali:gizli@cdn.example/a/b.exe?token=xyz#x"));
+        Assert.Null(MarkOfTheWeb.CleanedOrigin("magnet:?xt=urn:btih:abc"));
+    }
+
+    /// <summary>The mark is an NTFS stream: on a finished file and on every file in a finished folder (torrent).</summary>
+    [WindowsFact]
+    public void MarkOfTheWebIsWritten()
+    {
+        var folder = TestEnvironment.Scratch();
+        var inner = Directory.CreateDirectory(Path.Combine(folder, "alt", "klasör")).FullName;
+        var file = Path.Combine(inner, "kur.exe");
+        File.WriteAllText(file, "x");
+        MarkOfTheWeb.Apply(folder, "https://a.example/t.torrent?k=1");
+        Assert.Equal("[ZoneTransfer]\r\nZoneId=3\r\nHostUrl=https://a.example/t.torrent\r\n", File.ReadAllText(file + ":Zone.Identifier"));
+    }
+
     /// <summary>QA SA-03: COM5-9, LPT4-9 and the superscript forms were missing, and only the last extension was
     /// dropped ("con.tar.gz" passed). Windows opens the device instead of a file for all of these.</summary>
     [Theory]

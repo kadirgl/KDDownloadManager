@@ -1,3 +1,4 @@
+import CoreServices
 import CryptoKit
 import Foundation
 import Testing
@@ -111,6 +112,9 @@ struct SharedServerTests {
             #expect(item.status == .completed, "\(fields)")
             #expect(item.destination?.lastPathComponent == scenario.name, "\(fields)")
             #expect(hashMatches == true, "\(fields)")
+            // QA Faz 3: tarayıcılar gibi "internetten indirildi" işareti (Gatekeeper denetlesin).
+            let quarantine = try? item.destination?.resourceValues(forKeys: [.quarantinePropertiesKey]).quarantineProperties
+            #expect(quarantine?[kLSQuarantineAgentNameKey as String] as? String == Quarantine.agentName, "\(fields)")
         default:
             #expect(item.isFailed, "\(fields)")
             if let words = scenario.message, case .failed(let message) = item.status {

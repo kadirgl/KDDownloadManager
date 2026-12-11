@@ -321,6 +321,7 @@ final class DownloadStore {
                     continue
                 }
                 addMissingExtension(to: item)
+                if let destination = item.destination { Quarantine.mark(destination, origin: item.url) }
                 if item.completedAt == nil { item.completedAt = Date() }
                 finished = true
                 Notifier.shared.downloadFinished(item)

@@ -195,6 +195,7 @@ public sealed class DownloadStore : INotifyPropertyChanged
                         continue;
                     }
                     AddMissingExtension(item);
+                    if (item.Destination is { } destination) MarkOfTheWeb.Apply(destination, item.Url);
                     item.CompletedAt ??= DateTimeOffset.Now;
                     finished = true;
                     Notifier.DownloadFinished(item);

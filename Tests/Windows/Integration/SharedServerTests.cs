@@ -105,6 +105,8 @@ public class SharedServerTests(ITestOutputHelper output)
         if (scenario.Expect == "complete")
         {
             if (!item.IsCompleted || hashMatches != true || Path.GetFileName(item.Destination ?? "") != scenario.Name) return summary;
+            // QA phase 3: the "came from the internet" mark browsers add, so SmartScreen checks it.
+            if (!File.Exists(item.Destination + ":Zone.Identifier")) return summary + " (no Zone.Identifier)";
         }
         else if (!item.IsFailed) return summary;
         if (scenario.MaxSeconds is { } max && seconds > max) return $"{summary} (over {max} s)";
