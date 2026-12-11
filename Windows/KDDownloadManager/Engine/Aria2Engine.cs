@@ -163,6 +163,16 @@ public sealed partial class Aria2Engine : IDownloadEngine
         if (item.Origin != null) headers.Add("Origin: " + item.Origin);
         if (headers.Count > 0) options["header"] = headers;
         if (item.PreferredName != null) options["out"] = item.PreferredName;
+        if (item.Source == DownloadSource.Direct)
+        {
+            // Only this download's own partial file is continued. With "continue" aria2 takes any file of that name for a
+            // partial one: an older file in the folder got the rest of the new one appended (a corrupt mix of the two, shown
+            // as completed). Without it aria2 leaves that file alone and saves under another name ("a.1.zip").
+            var resumes = item.DownloadedBytes > 0;
+            options["continue"] = resumes ? "true" : "false";
+            // aria2 may have changed the name, or taken it from the server: continue in the file it was writing.
+            if (resumes) options["out"] = item.FileName;
+        }
         try
         {
             var c = await Connected();

@@ -80,6 +80,18 @@ public class StoreTests
     }
 
     [Fact]
+    public void FileOnDiskThatIsNotInTheListGetsANumber()
+    {
+        var name = $"diskte-{Guid.NewGuid().ToString("N")[..6]}.zip";
+        File.WriteAllText(Path.Combine(TestEnvironment.Downloads, name), "eski");
+        store.Add([new DownloadRequest("https://a.example/indir?id=" + name, name)]);
+        var expected = Path.GetFileNameWithoutExtension(name) + " (1).zip";
+        Assert.Equal(expected, store.Items[0].FileName);
+        Assert.Equal(expected, store.Items[0].PreferredName);
+        Assert.Equal("eski", File.ReadAllText(Path.Combine(TestEnvironment.Downloads, name)));
+    }
+
+    [Fact]
     public void FreshNameChecksDisk()
     {
         var folder = TestEnvironment.Scratch();
