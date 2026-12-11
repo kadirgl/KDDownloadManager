@@ -1,0 +1,94 @@
+import Foundation
+import Testing
+@testable import KDDownloadManager
+
+extension YtDlpProcessSuites {
+    /// QA Faz 5: görüntü ve ses ayrı inip ffmpeg'le birleştirilirken iptal. Birleştirme sürerken ffmpeg kalmamalı,
+    /// klasörde yarım çıktı (".mp4", ".temp.mp4", ".part", parça dosyaları) ve geçici klasör kalmamalı. Birleştirmeyi
+    /// yakalayabilmek için ~250 MB'lık görüntü üretilir. yt-dlp ya da ffmpeg yoksa atlanır.
+    @Suite("Birleştirme sırasında iptal (gerçek yt-dlp + ffmpeg)",
+           .enabled(if: Executables.find("yt-dlp") != nil && Executables.find("ffmpeg") != nil, "yt-dlp ya da ffmpeg yok"),
+           .serialized, .timeLimit(.minutes(4)))
+    @MainActor
+    struct MergeCancelTests {
+        private static func makeFixture(in folder: URL) throws {
+            let ffmpeg = try #require(Executables.find("ffmpeg"))
+            let jobs: [(input: [String], codec: [String], name: String, segment: String)] = [
+                (["-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=30"],
+                 ["-c:v", "libx264", "-preset", "ultrafast", "-b:v", "30M", "-g", "60"], "video", "v_%d.ts"),
+                (["-f", "lavfi", "-i", "sine=frequency=440"], ["-c:a", "aac"], "audio", "a_%d.aac"),
+            ]
+            for job in jobs {
+                let process = Process()
+                process.executableURL = ffmpeg
+                process.currentDirectoryURL = folder
+                process.arguments = ["-loglevel", "error", "-y"] + job.input + ["-t", "60"] + job.codec
+                    + ["-f", "hls", "-hls_time", "4", "-hls_playlist_type", "vod", "-hls_segment_filename", job.segment, job.name + ".m3u8"]
+                try process.run()
+                process.waitUntilExit()
+                #expect(process.terminationStatus == 0, "ffmpeg \(job.name)")
+            }
+            let master = """
+            #EXTM3U
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="Ses",LANGUAGE="tr",DEFAULT=YES,AUTOSELECT=YES,URI="audio.m3u8"
+            #EXT-X-STREAM-INF:BANDWIDTH=30000000,RESOLUTION=1280x720,CODECS="avc1.64001f,mp4a.40.2",AUDIO="aud"
+            video.m3u8
+
+            """
+            try master.write(to: folder.appendingPathComponent("master.m3u8"), atomically: true, encoding: .utf8)
+        }
+
+        private static func ffmpegProcesses(mentioning text: String) -> [String] {
+            let ps = Process()
+            ps.executableURL = URL(fileURLWithPath: "/bin/ps")
+            ps.arguments = ["-axo", "pid=,command="]
+            let pipe = Pipe()
+            ps.standardOutput = pipe
+            try? ps.run()
+            let output = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            ps.waitUntilExit()
+            return output.split(separator: "\n").map(String.init)
+                .filter { $0.contains("ffmpeg") && $0.contains(text) && !$0.contains("/bin/ps") }
+        }
+
+        @Test("Birleştirme sürerken iptal: ffmpeg, yarım çıktı ve geçici dosya kalmaz")
+        func cancelWhileMerging() async throws {
+            TestEnvironment.prepare()
+            let fixture = TestEnvironment.scratch()
+            try Self.makeFixture(in: fixture)
+            let server = try await TestHTTPServer()
+            defer { server.stop() }
+            for name in try FileManager.default.contentsOfDirectory(atPath: fixture.path) {
+                let type = name.hasSuffix(".m3u8") ? "application/vnd.apple.mpegurl" : name.hasSuffix(".ts") ? "video/mp2t" : "audio/aac"
+                server.route("/film/\(name)", .file(try Data(contentsOf: fixture.appendingPathComponent(name)), headers: ["Content-Type": type]))
+            }
+
+            var request = DownloadRequest(url: server.url("/film/master.m3u8"))
+            request.video = true
+            request.saveAs = "Birlesme Testi"
+            let store = DownloadStore(engine: YtDlpEngine())
+            store.add([request])
+            let item = try #require(store.items.first)
+            let folder = item.folder
+            var sawProcessing = false
+            _ = await TestEnvironment.wait(timeout: 180, poll: 0.02) {
+                if item.status == .processing { sawProcessing = true }
+                return sawProcessing || item.status == .completed || item.isFailed
+            }
+            let mergingNow = Self.ffmpegProcesses(mentioning: folder.path).count + Self.ffmpegProcesses(mentioning: "Birlesme").count
+            store.cancel(item)
+            let cleaned = await TestEnvironment.wait(timeout: 10, poll: 0.2) {
+                Self.ffmpegProcesses(mentioning: "Birlesme").isEmpty && Self.ffmpegProcesses(mentioning: folder.path).isEmpty
+                    && ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).isEmpty
+            }
+            let left = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+            let caches = URL(fileURLWithPath: ProcessInfo.processInfo.environment["KD_SUPPORT_DIR"]!).appendingPathComponent("Caches/KDDownloadManager/yt-dlp")
+            let temporary = (try? FileManager.default.contentsOfDirectory(atPath: caches.path)) ?? []
+            print("QA merge-cancel: processing=\(sawProcessing) ffmpegAtCancel=\(mergingNow) left=\(left) temp=\(temporary)")
+            #expect(sawProcessing, "birleştirme aşaması yakalanamadı (durum: \(item.status))")
+            #expect(cleaned, "iptalden sonra kalan: \(left) ffmpeg: \(Self.ffmpegProcesses(mentioning: "Birlesme"))")
+            #expect(temporary.isEmpty, "geçici klasör kaldı: \(temporary)")
+            #expect(store.items.isEmpty)
+        }
+    }
+}
