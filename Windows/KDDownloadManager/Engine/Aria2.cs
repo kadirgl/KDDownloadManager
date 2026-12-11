@@ -87,6 +87,9 @@ public sealed class Aria2Daemon
             "--max-connection-per-server=8", "--split=8", "--min-split-size=1M",
             // Pre-allocating on NTFS is quick with falloc-less "prealloc"; none keeps it simple and sparse.
             "--file-allocation=none",
+            // A quoted raw UTF-8 name in Content-Disposition ("Yıllık Rapor.pdf") was read as latin-1 and saved as
+            // "YÄ±llÄ±k Rapor.pdf"; read it as UTF-8, like browsers.
+            "--content-disposition-default-utf8=true",
             "--retry-wait=3", "--max-tries=8",
             $"--max-concurrent-downloads={maxConcurrent}",
             $"--max-overall-download-limit={globalLimit ?? 0}",

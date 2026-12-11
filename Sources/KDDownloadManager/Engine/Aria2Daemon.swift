@@ -29,6 +29,9 @@ final class Aria2Daemon {
             "--split=8",
             "--min-split-size=1M",
             "--file-allocation=none",
+            // Content-Disposition'da tırnaklı ham UTF-8 ad ("Yıllık Rapor.pdf") latin-1 sanılıp
+            // "YÄ±llÄ±k Rapor.pdf" diye kaydediliyordu; tarayıcılar gibi UTF-8 okunsun.
+            "--content-disposition-default-utf8=true",
             // Sunucu 503/429 dönerse bırakmadan bekleyip tekrar denesin.
             "--retry-wait=3",
             "--max-tries=8",
