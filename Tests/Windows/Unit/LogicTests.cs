@@ -138,6 +138,24 @@ public class FileNameTests
         Assert.Equal("_nul", DownloadStore.SanitizedFileName("nul"));
     }
 
+    /// <summary>QA phase 2 edge cases: "." and ".." are the folder itself/its parent; the right-to-left override
+    /// (U+202E) shows "fatura\u202Efdp.exe" as "faturaexe.pdf" and hides the real extension; zero-width marks are
+    /// invisible. Windows also drops a trailing dot or space silently, so the file would not be where we expect.</summary>
+    [Fact]
+    public void SanitizeEdgeCases()
+    {
+        foreach (var name in new[] { ".", "..", " . ", "...." })
+            Assert.Equal("", DownloadStore.SanitizedFileName(name));
+        foreach (var mark in new[] { '\u202E', '\u202D', '\u2066', '\u200B', '\u200F', '\uFEFF' })
+            Assert.DoesNotContain(mark, DownloadStore.SanitizedFileName("fatura" + mark + "fdp.exe"));
+        Assert.Equal("Çığ Öğüş İı.mp4", DownloadStore.SanitizedFileName("Çığ Öğüş İı.mp4"));
+        Assert.Equal("Film 🎬 (2024).mkv", DownloadStore.SanitizedFileName("Film 🎬 (2024).mkv"));
+        // Cut at the limit right after a dot, no usable extension: must not end with "." or " ".
+        var cut = DownloadStore.SanitizedFileName(new string('a', 149) + ". " + new string('b', 30));
+        Assert.True(cut.Length <= 150);
+        Assert.False(cut.EndsWith('.') || cut.EndsWith(' '), cut);
+    }
+
     /// <summary>QA SA-03: COM5-9, LPT4-9 and the superscript forms were missing, and only the last extension was
     /// dropped ("con.tar.gz" passed). Windows opens the device instead of a file for all of these.</summary>
     [Theory]

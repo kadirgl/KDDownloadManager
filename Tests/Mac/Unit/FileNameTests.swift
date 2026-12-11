@@ -33,6 +33,21 @@ struct FileNameTests {
         #expect(DownloadStore.limitedFileName(odd).utf8.count <= 200)
     }
 
+    /// QA Faz 2: uç durumlar. "." ve ".." klasörün kendisini/üstünü gösterir; sağdan sola yazım işareti (U+202E)
+    /// "fatura\u{202E}fdp.exe"yi "faturaexe.pdf" gibi gösterip uzantıyı gizler; sıfır genişlikli karakterler görünmez.
+    @Test("Uç durumlar: nokta adlar, yön işaretleri, Türkçe ve emoji korunur")
+    func sanitizeEdgeCases() {
+        for name in [".", "..", " . ", "...."] {
+            #expect(DownloadStore.sanitizedFileName(name).isEmpty, "\(name)")
+        }
+        for mark in ["\u{202E}", "\u{202D}", "\u{2066}", "\u{200B}", "\u{200F}", "\u{FEFF}"] {
+            let cleaned = DownloadStore.sanitizedFileName("fatura\(mark)fdp.exe")
+            #expect(!cleaned.unicodeScalars.contains { $0 == mark.unicodeScalars.first! }, "\(cleaned.debugDescription)")
+        }
+        #expect(DownloadStore.sanitizedFileName("Çığ Öğüş İı.mp4") == "Çığ Öğüş İı.mp4")
+        #expect(DownloadStore.sanitizedFileName("Film 🎬 (2024).mkv") == "Film 🎬 (2024).mkv")
+    }
+
     @Test("Metinden linkler: her satır bir link, link olmayanlar atlanır")
     func parseLinks() {
         let text = """

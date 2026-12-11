@@ -685,7 +685,10 @@ public sealed class DownloadStore : INotifyPropertyChanged
 
     public static string SanitizedFileName(string name)
     {
-        var cleaned = new string(name.Select(c => Invalid.Contains(c) || char.IsControl(c) ? '-' : c).ToArray()).Trim().Trim('.').Trim();
+        // Format characters (Cf) too, as on macOS: the right-to-left override shows "fatura\u202Efdp.exe" as
+        // "faturaexe.pdf", zero-width marks are invisible.
+        var cleaned = new string(name.Select(c => Invalid.Contains(c) || char.IsControl(c)
+            || char.GetUnicodeCategory(c) == System.Globalization.UnicodeCategory.Format ? '-' : c).ToArray()).Trim().Trim('.').Trim();
         if (IsReservedDeviceName(cleaned)) cleaned = "_" + cleaned;
         return LimitedFileName(cleaned);
     }
@@ -710,7 +713,8 @@ public sealed class DownloadStore : INotifyPropertyChanged
         var ext = Path.GetExtension(name);
         if (ext.Length > 12) ext = "";
         var stem = name[..^ext.Length];
-        return stem[..Math.Max(1, maxChars - ext.Length)].Trim() + ext;
+        // Windows drops a trailing dot or space silently; the file would not be where the list says.
+        return stem[..Math.Max(1, maxChars - ext.Length)].Trim().TrimEnd('.').TrimEnd() + ext;
     }
 
     public static List<string> ParseLinks(string text) =>
