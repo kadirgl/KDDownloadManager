@@ -449,7 +449,6 @@
 | Thread Sanitizer (`swift test --sanitize=thread`, ortak sunucu açık) | 183 test geçti, 0 uyarı (düzeltmelerden sonra) | — (.NET'te karşılığı yok) |
 | Address Sanitizer (`--sanitize=address`) | 183 test geçti, 0 hata | — |
 | Tam koşu, iki platform aynı anda aynı sunucuyla | `scripts/test.sh`: Mac 184, Windows mantık 211, eklenti 83 — hepsi geçti | VM: 215/215 |
-
 | Windows indirme sürerken yeniden başlatıldı (`shutdown /r`, kurulu 1.10.9) | — | **Sorun yok.** Satır listede kaldı, liste bozulmadı. Uygulama oturum açılınca kendiliğinden başladı. İndirme 8 parçanın her birinde ~2,9 MB ileriden sürdü (~23,6 MB korundu, baştan değil); 120 MB tamamlandı, SHA-256 doğru. (`Tests/Server/win-reboot-probe.ps1`; önce VM snapshot'ı alındı.) |
 
 **Notlar:**
