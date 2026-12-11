@@ -65,6 +65,7 @@ public sealed class AddLinkPage : UserControl
         Content = layout;
 
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(editor, L.T("Bağlantı"));
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(editor, "AddLinkUrl");
         editor.TextChanged += (_, _) => { filledFromClipboard = false; OnTextChanged(); };
         // Preview: the multi-line box would otherwise turn Ctrl+Enter into a new line.
         editor.PreviewKeyDown += (_, e) =>
@@ -406,6 +407,7 @@ public sealed class AddLinkPage : UserControl
             main.IsEnabled = Links.Count > 0 && InvalidReason == null && !(checking && !slow);
             ToolTipService.SetToolTip(main, L.T("İndir (Ctrl+Enter)"));
         }
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(main, "AddLinkDownload");
         Grid.SetColumn(main, 1);
         footer.Children.Add(main);
     }

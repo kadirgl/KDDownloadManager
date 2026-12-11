@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Windows uygulamasının arayüz testleri (FlaUI, UI Automation): uygulamanın Debug derlemesi kendi geçici klasörleriyle
+    açılır, düğmelere basılır, sonuç diskte ve ortak test sunucusunda (Tests/Server) denetlenir.
+    Ekranlı oturum gerekir (SSH oturumunda pencere yok). Mac'ten: "scripts/win-test.sh" ui seçeneğiyle
+    KD_UI_APP (uygulamanın .exe'si) ve KD_TEST_SERVER yoksa testler atlanır.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+    <RootNamespace>KDDownloadManager.UITests</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="FlaUI.UIA3" Version="5.0.0" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
+  </ItemGroup>
+</Project>

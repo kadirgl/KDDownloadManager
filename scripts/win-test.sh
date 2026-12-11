@@ -6,6 +6,8 @@
 #   scripts/win-test.sh BridgeTests             → yalnızca adında "BridgeTests" geçenler
 #   scripts/win-test.sh --coverage              → ayrıca kod kapsamı (coverlet, Cobertura XML)
 #   scripts/win-test.sh --no-server             → ortak sunucu testleri atlanır (sunucu açılmaz)
+#   scripts/win-test.sh --ui                    → arayüz testleri (FlaUI, Tests/WindowsUI): uygulamanın Debug derlemesi
+#                                                 oturum açmış kullanıcının masaüstünde açılıp düğmelerine basılır
 #
 # Sonuçlar: dist/test-results/windows-<zaman>/ (TRX; --coverage ile coverage.cobertura.xml). Çıkış kodu dotnet test'in.
 #
@@ -18,11 +20,13 @@ cd "$(dirname "$0")/.."
 FILTER=""
 COVERAGE=0
 SERVER=1
+UI=0
 for arg in "$@"; do
     case "$arg" in
     --coverage) COVERAGE=1 ;;
     --no-server) SERVER=0 ;;
-    -h|--help) sed -n '2,14p' "$0"; exit 0 ;;
+    --ui) UI=1 ;;
+    -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
     -*) echo "✗ Bilinmeyen seçenek: $arg" >&2; exit 2 ;;
     *) FILTER="$arg" ;;
     esac
@@ -69,28 +73,39 @@ Remove-Item -Recurse -Force '$REMOTE_RESULTS' -ErrorAction SilentlyContinue
 Set-Location Tests\\Windows
 dotnet test KDDownloadManager.Tests.csproj $test_args"
 
+TRX=windows.trx
+if [[ $UI == 1 ]]; then
+    [[ $SERVER == 1 ]] || { echo "✗ Arayüz testleri ortak sunucudan indiriyor; --no-server ile olmaz" >&2; exit 2; }
+    REMOTE_RESULTS='C:\kd\test-results-ui'
+    TRX=windows-ui.trx
+    command="powershell -NoProfile -ExecutionPolicy Bypass -File Tests\\WindowsUI\\run-ui-tests.ps1 -Server 'http://$HOST:$PORT'"
+    [[ -n "$FILTER" ]] && command+=" -Filter '$FILTER'"
+fi
+
 echo "→ Kaynaklar sanal makineye kopyalanıyor, testler çalışıyor…"
-"$SYNC" "$command" 2>&1 | grep -E --line-buffered '^\s+Failed |error |Passed!|Failed!|^\s*(Total tests|Passed|Failed|Skipped): |Assert\.|Expected:|Actual:' \
+"$SYNC" "$command" 2>&1 | grep -E --line-buffered '^-> |FAIL|^\s+Failed |error |Passed!|Failed!|^\s*(Total tests|Passed|Failed|Skipped): |Assert\.|Expected:|Actual:' \
     | grep -v --line-buffered '^\[xUnit'
 status=${PIPESTATUS[0]}
 
 echo "→ Sonuçlar alınıyor: $RESULTS"
 mkdir -p "$RESULTS"
-"$SYNC" --pull "$REMOTE_RESULTS\\windows.trx" "$RESULTS/" 2>/dev/null || echo "  (TRX alınamadı)"
+"$SYNC" --pull "$REMOTE_RESULTS\\$TRX" "$RESULTS/" 2>/dev/null || echo "  (TRX alınamadı)"
 if [[ $COVERAGE == 1 ]]; then
     coverage="$("$SYNC" --run "(Get-ChildItem '$REMOTE_RESULTS' -Recurse -Filter coverage.cobertura.xml | Select-Object -First 1).FullName" 2>/dev/null | tr -d '\r')"
     [[ -n "$coverage" ]] && "$SYNC" --pull "$coverage" "$RESULTS/" 2>/dev/null
 fi
 
-if [[ -f "$RESULTS/windows.trx" ]]; then
-    python3 - "$RESULTS/windows.trx" <<'EOF'
+if [[ -f "$RESULTS/$TRX" ]]; then
+    python3 - "$RESULTS/$TRX" <<'EOF'
 import sys, xml.etree.ElementTree as ET
 ns = {"t": "http://microsoft.com/schemas/VisualStudio/TeamTest/2010"}
 root = ET.parse(sys.argv[1]).getroot()
 c = root.find(".//t:ResultSummary/t:Counters", ns).attrib
-print(f"✓ Windows (ARM64): {c['passed']} geçti, {c['failed']} başarısız, {int(c['total']) - int(c['executed'])} atlandı / {c['total']}")
+print(f"✓ Windows (ARM64{', arayüz' if 'ui' in sys.argv[1].rsplit('/', 1)[-1] else ''}): {c['passed']} geçti, {c['failed']} başarısız, {int(c['total']) - int(c['executed'])} atlandı / {c['total']}")
 for r in root.iterfind(".//t:UnitTestResult[@outcome='Failed']", ns):
     print("  ✘", r.get("testName"))
+    message = r.find(".//t:Message", ns)
+    if message is not None and message.text: print("    ", message.text.strip().splitlines()[0][:1500])
 EOF
 fi
 if [[ -f "$RESULTS/coverage.cobertura.xml" ]]; then

@@ -55,6 +55,7 @@ public sealed class RowView : UserControl
         top.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         name.TextTrimming = TextTrimming.CharacterEllipsis;
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(percent, "RowPercent");
         top.Children.Add(name);
         Grid.SetColumn(percent, 1);
         top.Children.Add(percent);
@@ -269,14 +270,14 @@ public sealed class RowView : UserControl
             }, tint: Item.SpeedLimit == null ? null : Theme.AccentBrush());
             actions.Children.Add(limit);
         }
-        if (showSecondary) actions.Children.Add(Ui.IconButton("", L.T("İndirmeyi sil"), () => store.Delete(Item)));
+        if (showSecondary) actions.Children.Add(Ui.IconButton("", L.T("İndirmeyi sil"), () => store.Delete(Item), id: "RowDelete"));
         var (glyph, help) = Item.Status.Kind switch
         {
             StatusKind.Paused => ("", L.T("Devam et")),
             StatusKind.Failed => ("", L.T("Tekrar dene")),
             _ => ("", L.T("Duraklat")),
         };
-        actions.Children.Add(Ui.IconButton(glyph, help, () => store.TogglePause(Item)));
+        actions.Children.Add(Ui.IconButton(glyph, help, () => store.TogglePause(Item), id: "RowToggle"));
     }
 
     void FillContextMenu(MenuFlyout menu)
