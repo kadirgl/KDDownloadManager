@@ -549,6 +549,34 @@ public class ParsingTests
         Assert.Empty(archive.Load());
     }
 
+    /// <summary>QA phase 5: a list cut off while writing (half), empty (0 bytes after a power cut) or full of garbage.
+    /// The app opens, the unreadable file is backed up and the first save does not remove the backup.</summary>
+    [Theory]
+    [InlineData("half")]
+    [InlineData("empty")]
+    [InlineData("garbage")]
+    public void DamagedListFile(string kind)
+    {
+        var folder = TestEnvironment.Scratch();
+        var archive = new DownloadArchive(Path.Combine(folder, "downloads.json"));
+        var whole = archive.Encode(Enumerable.Range(0, 20).Select(i => new DownloadItem($"https://a.example/{i}.zip") { Status = DownloadStatus.Completed }).ToList());
+        var content = kind switch
+        {
+            "half" => System.Text.Encoding.UTF8.GetBytes(whole)[..(whole.Length / 2)],
+            "empty" => [],
+            _ => Enumerable.Range(0, 4096).Select(i => (byte)(i * 131)).ToArray(),
+        };
+        File.WriteAllBytes(archive.Path, content);
+        var store = new DownloadStore(new RecordingEngine(), archive);
+        Assert.Empty(store.Items);
+        var backups = Directory.GetFiles(folder, "*bozuk-*");
+        Assert.Single(backups);
+        store.Add([new DownloadRequest("https://a.example/yeni.zip")]);
+        store.Save();
+        Assert.Equal(["https://a.example/yeni.zip"], archive.Load().Select(i => i.Url));
+        Assert.Equal(content, File.ReadAllBytes(backups[0]));
+    }
+
     /// <summary>QA phase 4 (DLL search order): helper tools never start in the app's current folder, which can be the
     /// Downloads folder when the app is opened from a .torrent file.</summary>
     [Fact]
